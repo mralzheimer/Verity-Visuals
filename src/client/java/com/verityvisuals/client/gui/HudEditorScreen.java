@@ -38,7 +38,7 @@ public final class HudEditorScreen extends Screen {
 				left + 12, 38, 0xFFB4B7BD, false);
 		boxes.clear();
 
-		for (HudModule module : HudModule.values()) {
+		for (HudModule module : HudModule.visibleModules()) {
 			HudElementConfig config = VisualSettings.hudElement(module);
 			if (!config.enabled || (module == HudModule.INVENTORY && !VisualSettings.inventoryHudEnabled)) {
 				continue;

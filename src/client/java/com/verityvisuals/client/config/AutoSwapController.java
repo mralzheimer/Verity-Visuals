@@ -68,6 +68,11 @@ public final class AutoSwapController {
 		}
 
 		@NonNull String itemIdText = Objects.requireNonNull(VisualSettings.autoSwapItemId.strip());
+		if (itemIdText.isEmpty()) {
+			player.displayClientMessage(
+					Component.translatable("verityvisuals.autoswap.item_required"), true);
+			return;
+		}
 		Identifier itemId = Identifier.tryParse(itemIdText);
 		if (itemId == null || !itemIdText.equals(itemId.toString())
 				|| !BuiltInRegistries.ITEM.containsKey(itemId)) {

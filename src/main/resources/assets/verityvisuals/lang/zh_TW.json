@@ -143,6 +143,7 @@
   "verityvisuals.waypoint.invalid": "座標或地標名稱不正確",
   "verityvisuals.waypoint.current": "目前職位已滿",
   "verityvisuals.autoswap.item_hint": "精確物品 ID，例如 minecraft:diamond_sword",
+  "verityvisuals.autoswap.item_required": "儲存前請輸入物品 ID",
   "verityvisuals.autoswap.invalid_item": "未知的物品 ID",
   "verityvisuals.autoswap.not_in_hotbar": "快捷欄中沒有此物品",
   "verityvisuals.autoswap.save": "節省",

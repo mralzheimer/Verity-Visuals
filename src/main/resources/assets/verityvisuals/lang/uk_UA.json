@@ -143,6 +143,7 @@
   "verityvisuals.waypoint.invalid": "Недійсні координати або назва маршрутної точки",
   "verityvisuals.waypoint.current": "Поточна посада зайнята",
   "verityvisuals.autoswap.item_hint": "Точний ID, наприклад minecraft:diamond_sword",
+  "verityvisuals.autoswap.item_required": "Перед збереженням введіть ID предмета",
   "verityvisuals.autoswap.invalid_item": "Невідомий ID предмета",
   "verityvisuals.autoswap.not_in_hotbar": "Предмета немає на панелі швидкого доступу",
   "verityvisuals.autoswap.save": "зберегти",

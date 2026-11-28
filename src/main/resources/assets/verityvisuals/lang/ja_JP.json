@@ -143,6 +143,7 @@
   "verityvisuals.waypoint.invalid": "無効なウェイポイントの座標または名前です",
   "verityvisuals.waypoint.current": "現在のポジションが埋まりました",
   "verityvisuals.autoswap.item_hint": "正確なID (例: minecraft:diamond_sword)",
+  "verityvisuals.autoswap.item_required": "保存する前にアイテムIDを入力してください",
   "verityvisuals.autoswap.invalid_item": "不明なアイテムID",
   "verityvisuals.autoswap.not_in_hotbar": "アイテムがホットバーにありません",
   "verityvisuals.autoswap.save": "保存",

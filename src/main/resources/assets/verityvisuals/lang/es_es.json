@@ -143,6 +143,7 @@
   "verityvisuals.waypoint.invalid": "Coordenadas o nombre del waypoint no válidos",
   "verityvisuals.waypoint.current": "Puesto actual ocupado",
   "verityvisuals.autoswap.item_hint": "ID exacto, p. ej., minecraft:diamond_sword",
+  "verityvisuals.autoswap.item_required": "Introduce un ID de objeto antes de guardar",
   "verityvisuals.autoswap.invalid_item": "ID de objeto desconocido",
   "verityvisuals.autoswap.not_in_hotbar": "El objeto no está en la barra rápida",
   "verityvisuals.autoswap.save": "Guardar",

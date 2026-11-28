@@ -48,6 +48,15 @@ public final class VisualSettings {
 	public static float hitEffectDuration = 0.35F;
 	public static float hitEffectIntensity = 0.65F;
 	public static int hitEffectColor = 0xFFFFC900;
+	public static int hitEffectParticleCount = 12;
+	public static float hitEffectParticleSize = 0.8F;
+	public static boolean killEffectEnabled = true;
+	public static String killEffectType = "EXPLOSION";
+	public static int effectParticleCount = 18;
+	public static float effectParticleSize = 0.8F;
+	public static float killEffectDuration = 1.8F;
+	public static String effectColorMode = "THEME";
+	public static int effectCustomColor = 0xFFFFC900;
 	public static float menuScale = 1.0F;
 	public static int menuAccentColor = 0xFFFFC900;
 	public static float menuTransparency = 0.94F;
@@ -130,7 +139,22 @@ public final class VisualSettings {
 		hitEffectDuration = clamp(saved.hitEffectDuration, 0.1F, 2.0F, 0.35F);
 		hitEffectIntensity = clamp(saved.hitEffectIntensity, 0.1F, 1.0F, 0.65F);
 		hitEffectColor = saved.hitEffectColor;
-		menuScale = clamp(saved.menuScale, 0.75F, 1.25F, 1.0F);
+		hitEffectParticleCount = clamp(saved.hitEffectParticleCount, 6, 80, 12);
+		hitEffectParticleSize = clamp(saved.hitEffectParticleSize, 0.2F, 2.0F, 0.8F);
+		killEffectEnabled = saved.killEffectEnabled;
+		killEffectType = switch (saved.killEffectType == null ? "" : saved.killEffectType) {
+			case "BEAM", "RING", "SPARKLES" -> saved.killEffectType;
+			default -> "EXPLOSION";
+		};
+		effectParticleCount = clamp(saved.effectParticleCount, 6, 80, 18);
+		effectParticleSize = clamp(saved.effectParticleSize, 0.2F, 2.0F, 0.8F);
+		killEffectDuration = clamp(saved.killEffectDuration, 0.5F, 5.0F, 1.8F);
+		effectColorMode = switch (saved.effectColorMode == null ? "" : saved.effectColorMode) {
+			case "WHITE", "CUSTOM" -> saved.effectColorMode;
+			default -> "THEME";
+		};
+		effectCustomColor = saved.effectCustomColor == 0 ? 0xFFFFC900 : saved.effectCustomColor;
+		menuScale = clamp(saved.menuScale, 0.25F, 1.25F, 1.0F);
 		menuAccentColor = saved.menuAccentColor;
 		menuTransparency = clamp(saved.menuTransparency, 0.45F, 1.0F, 0.94F);
 		animationIntensity = clamp(saved.animationIntensity, 0.0F, 1.5F, 1.0F);
@@ -171,6 +195,10 @@ public final class VisualSettings {
 		return Float.isFinite(value) ? Math.max(minimum, Math.min(maximum, value)) : fallback;
 	}
 
+	private static int clamp(int value, int minimum, int maximum, int fallback) {
+		return value == 0 ? fallback : Math.max(minimum, Math.min(maximum, value));
+	}
+
 	private static SettingsData toData() {
 		SettingsData data = new SettingsData();
 		data.blockOutlineEnabled = blockOutlineEnabled;
@@ -199,6 +227,15 @@ public final class VisualSettings {
 		data.hitEffectDuration = hitEffectDuration;
 		data.hitEffectIntensity = hitEffectIntensity;
 		data.hitEffectColor = hitEffectColor;
+		data.hitEffectParticleCount = hitEffectParticleCount;
+		data.hitEffectParticleSize = hitEffectParticleSize;
+		data.killEffectEnabled = killEffectEnabled;
+		data.killEffectType = killEffectType;
+		data.effectParticleCount = effectParticleCount;
+		data.effectParticleSize = effectParticleSize;
+		data.killEffectDuration = killEffectDuration;
+		data.effectColorMode = effectColorMode;
+		data.effectCustomColor = effectCustomColor;
 		data.menuScale = menuScale;
 		data.menuAccentColor = menuAccentColor;
 		data.menuTransparency = menuTransparency;
@@ -255,6 +292,15 @@ public final class VisualSettings {
 		hitEffectDuration = 0.35F;
 		hitEffectIntensity = 0.65F;
 		hitEffectColor = 0xFFFFC900;
+		hitEffectParticleCount = 12;
+		hitEffectParticleSize = 0.8F;
+		killEffectEnabled = true;
+		killEffectType = "EXPLOSION";
+		effectParticleCount = 18;
+		effectParticleSize = 0.8F;
+		killEffectDuration = 1.8F;
+		effectColorMode = "THEME";
+		effectCustomColor = 0xFFFFC900;
 		menuScale = 1.0F;
 		menuAccentColor = 0xFFFFC900;
 		menuTransparency = 0.94F;
@@ -295,6 +341,15 @@ public final class VisualSettings {
 		private float hitEffectDuration = 0.35F;
 		private float hitEffectIntensity = 0.65F;
 		private int hitEffectColor = 0xFFFFC900;
+		private int hitEffectParticleCount = 12;
+		private float hitEffectParticleSize = 0.8F;
+		private boolean killEffectEnabled = true;
+		private String killEffectType = "EXPLOSION";
+		private int effectParticleCount = 18;
+		private float effectParticleSize = 0.8F;
+		private float killEffectDuration = 1.8F;
+		private String effectColorMode = "THEME";
+		private int effectCustomColor = 0xFFFFC900;
 		private float menuScale = 1.0F;
 		private int menuAccentColor = 0xFFFFC900;
 		private float menuTransparency = 0.94F;

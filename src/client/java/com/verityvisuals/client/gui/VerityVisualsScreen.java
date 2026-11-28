@@ -7,6 +7,7 @@ import com.verityvisuals.client.config.HudModule;
 import com.verityvisuals.client.config.VisualSettings;
 import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.input.KeyEvent;
@@ -20,6 +21,7 @@ import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.function.Consumer;
 import com.verityvisuals.client.config.Waypoint;
 import net.minecraft.client.input.CharacterEvent;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -44,8 +46,10 @@ public final class VerityVisualsScreen extends Screen {
 	private long tabChangedAt = System.nanoTime();
 	private long closingAt;
 	private String draggingSlider;
+	private @Nullable Layout sliderDragLayout;
 	private boolean resetConfirmation;
 	private @Nullable String notificationKey;
+	private @Nullable String autoSwapValidationError;
 	private long notificationAt;
 	private int selectedWaypoint = -1;
 	private int waypointPage;
@@ -55,7 +59,11 @@ public final class VerityVisualsScreen extends Screen {
 	private @NonNull String waypointZ = "";
 	private @Nullable String activeTextField;
 	private @NonNull String autoSwapItemDraft = VisualSettings.autoSwapItemId;
-	private final Map<String, Integer> textCarets = new HashMap<>();
+	private @Nullable EditBox waypointNameInput;
+	private @Nullable EditBox waypointXInput;
+	private @Nullable EditBox waypointYInput;
+	private @Nullable EditBox waypointZInput;
+	private @Nullable EditBox autoSwapItemInput;
 	private boolean capturingAutoSwapKey;
 
 	public VerityVisualsScreen() {
@@ -71,6 +79,50 @@ public final class VerityVisualsScreen extends Screen {
 					VisualSettings.selectedMenuTab);
 			VisualSettings.selectedMenuTab = Tab.HUD.name();
 		}
+	}
+
+	@Override
+	protected void init() {
+		super.init();
+		waypointNameInput = createTextInput(318, 112, 280, 24,
+				Objects.requireNonNull(Component.translatable("verityvisuals.waypoint.name.placeholder")),
+				32, waypointName, (@NonNull String value) -> waypointName = value);
+		waypointXInput = createCoordinateInput(318, 152, 86,
+				Objects.requireNonNull(Component.translatable("verityvisuals.waypoint.x.placeholder")), waypointX,
+				(@NonNull String value) -> waypointX = value);
+		waypointYInput = createCoordinateInput(412, 152, 86,
+				Objects.requireNonNull(Component.translatable("verityvisuals.waypoint.y.placeholder")), waypointY,
+				(@NonNull String value) -> waypointY = value);
+		waypointZInput = createCoordinateInput(506, 152, 92,
+				Objects.requireNonNull(Component.translatable("verityvisuals.waypoint.z.placeholder")), waypointZ,
+				(@NonNull String value) -> waypointZ = value);
+		autoSwapItemInput = createTextInput(24, 126, 280, 24,
+				Objects.requireNonNull(Component.translatable("verityvisuals.autoswap.item_hint")),
+				64, autoSwapItemDraft, (@NonNull String value) -> {
+					autoSwapItemDraft = value;
+					autoSwapValidationError = null;
+				});
+	}
+
+	private EditBox createCoordinateInput(int x, int y, int width, @NonNull Component hint,
+			@NonNull String value, @NonNull Consumer<@NonNull String> responder) {
+		EditBox input = createTextInput(x, y, width, 24, hint, 16, value, responder);
+		input.setFilter(VerityVisualsScreen::isCoordinateInput);
+		return input;
+	}
+
+	private EditBox createTextInput(int x, int y, int width, int height,
+			@NonNull Component hint, int maxLength, @NonNull String value,
+			@NonNull Consumer<@NonNull String> responder) {
+		EditBox input = new EditBox(font, x, y, width, height, Component.empty());
+		input.setMaxLength(maxLength);
+		input.setBordered(false);
+		input.setTextColor(TEXT);
+		input.setTextColorUneditable(TEXT);
+		input.setHint(hint);
+		input.setResponder(responder);
+		input.setValue(value);
+		return input;
 	}
 
 	public void requestClose() {
@@ -109,7 +161,8 @@ public final class VerityVisualsScreen extends Screen {
 		graphics.fill(0, 0, PANEL_WIDTH, 3, accent);
 		graphics.drawString(font, Component.translatable("verityvisuals.menu.title"),
 				18, 15, TEXT, false);
-		@NonNull String version = Objects.requireNonNull(FabricLoader.getInstance()
+		@NonNull
+		String version = Objects.requireNonNull(FabricLoader.getInstance()
 				.getModContainer(VerityVisualsClient.MOD_ID)
 				.orElseThrow()
 				.getMetadata()
@@ -177,8 +230,8 @@ public final class VerityVisualsScreen extends Screen {
 	private void drawHudTab(GuiGraphics graphics, float mouseX, float mouseY) {
 		graphics.drawString(font, Component.translatable("verityvisuals.menu.hud_catalog"),
 				18, 78, MUTED, false);
-		for (int index = 0; index < HudModule.values().length; index++) {
-			HudModule module = HudModule.values()[index];
+		for (int index = 0; index < HudModule.visibleModules().size(); index++) {
+			HudModule module = HudModule.visibleModules().get(index);
 			int y = 93 + index * 24;
 			boolean selected = module == selectedHud;
 			float hover = animate(hoverValues, "hud." + module.name(),
@@ -278,34 +331,56 @@ public final class VerityVisualsScreen extends Screen {
 	}
 
 	private void drawEffectsTab(GuiGraphics graphics, float mouseX, float mouseY) {
-		graphics.drawString(font, Component.translatable("verityvisuals.effects.death"),
-				24, 94, TEXT, false);
-		drawMiniToggle(graphics, "effect.death", 470, 91,
-				Component.translatable("verityvisuals.state.enabled"), VisualSettings.deathEffectEnabled,
-				mouseX, mouseY);
-		drawSlider(graphics, "deathDuration", 32, 139, 280,
-				VisualSettings.deathEffectDuration, 0.5F, 8.0F,
-				Component.translatable("verityvisuals.effects.duration"));
-		drawColorButton(graphics, "deathColor", 344, 146, 180, 25,
-				Component.translatable("verityvisuals.effects.color"),
-				VisualSettings.deathEffectColor, mouseX, mouseY);
-		graphics.fill(22, 185, PANEL_WIDTH - 22, 186, 0xFF34363A);
 		graphics.drawString(font, Component.translatable("verityvisuals.effects.hit"),
-				24, 207, TEXT, false);
-		drawMiniToggle(graphics, "effect.hit", 470, 204,
+				24, 84, TEXT, false);
+		drawMiniToggle(graphics, "effect.hit", 470, 82,
 				Component.translatable("verityvisuals.state.enabled"), VisualSettings.hitEffectEnabled,
 				mouseX, mouseY);
-		drawSlider(graphics, "hitDuration", 32, 251, 280,
+		drawSlider(graphics, "hitDuration", 32, 112, 280,
 				VisualSettings.hitEffectDuration, 0.1F, 2.0F,
-				Component.translatable("verityvisuals.effects.duration"));
-		drawSlider(graphics, "hitIntensity", 344, 251, 280,
-				VisualSettings.hitEffectIntensity, 0.1F, 1.0F,
-				Component.translatable("verityvisuals.effects.intensity"));
-		drawColorButton(graphics, "hitColor", 32, 312, 180, 25,
+				Component.translatable("verityvisuals.effects.hit_duration"));
+		drawSlider(graphics, "hitParticleCount", 344, 112, 280,
+				VisualSettings.hitEffectParticleCount, 6.0F, 80.0F,
+				Component.translatable("verityvisuals.effects.particle_count"));
+		drawSlider(graphics, "hitParticleSize", 32, 156, 280,
+				VisualSettings.hitEffectParticleSize, 0.2F, 2.0F,
+				Component.translatable("verityvisuals.effects.particle_size"));
+		drawColorButton(graphics, "hitColor", 344, 164, 280, 25,
 				Component.translatable("verityvisuals.effects.color"),
 				VisualSettings.hitEffectColor, mouseX, mouseY);
+
+		graphics.fill(22, 201, PANEL_WIDTH - 22, 202, 0xFF34363A);
+		graphics.drawString(font, Component.translatable("verityvisuals.effects.kill"),
+				24, 213, TEXT, false);
+		drawMiniToggle(graphics, "effect.kill", 470, 211,
+				Component.translatable("verityvisuals.state.enabled"), VisualSettings.killEffectEnabled,
+				mouseX, mouseY);
+		drawButton(graphics, "killEffectType", 32, 242, 280, 25,
+				Component.translatable("verityvisuals.effects.kill_type",
+						Component.translatable("verityvisuals.effects.kill."
+								+ VisualSettings.killEffectType.toLowerCase(Locale.ROOT))),
+				mouseX, mouseY);
+		drawSlider(graphics, "killDuration", 344, 230, 280,
+				VisualSettings.killEffectDuration, 0.5F, 5.0F,
+				Component.translatable("verityvisuals.effects.kill_duration"));
+		drawSlider(graphics, "effectCount", 32, 278, 280,
+				VisualSettings.effectParticleCount, 6.0F, 80.0F,
+				Component.translatable("verityvisuals.effects.particle_count"));
+		drawSlider(graphics, "effectSize", 344, 278, 280,
+				VisualSettings.effectParticleSize, 0.2F, 2.0F,
+				Component.translatable("verityvisuals.effects.particle_size"));
+		drawButton(graphics, "effectColorMode", 32, 315, 280, 25,
+				Component.translatable("verityvisuals.effects.color_mode",
+						Component.translatable("verityvisuals.effects.color."
+								+ VisualSettings.effectColorMode.toLowerCase(Locale.ROOT))),
+				mouseX, mouseY);
+		if ("CUSTOM".equals(VisualSettings.effectColorMode)) {
+			drawColorButton(graphics, "effectCustomColor", 344, 315, 280, 25,
+					Component.translatable("verityvisuals.effects.custom_color"),
+					VisualSettings.effectCustomColor, mouseX, mouseY);
+		}
 		graphics.drawString(font, Component.translatable("verityvisuals.effects.description"),
-				24, 362, MUTED, false);
+				24, 354, MUTED, false);
 	}
 
 	private void drawWaypointsTab(GuiGraphics graphics, float mouseX, float mouseY) {
@@ -352,18 +427,10 @@ public final class VerityVisualsScreen extends Screen {
 					Component.literal(">"), mouseX, mouseY);
 		}
 		graphics.drawString(font, Component.translatable("verityvisuals.waypoint.editor"), 318, 92, TEXT, false);
-		drawTextField(graphics, "waypoint.name", 318, 112, 280, 24,
-				Component.translatable("verityvisuals.waypoint.name.placeholder"),
-				waypointName, mouseX, mouseY);
-		drawTextField(graphics, "waypoint.x", 318, 152, 86, 24,
-				Component.translatable("verityvisuals.waypoint.x.placeholder"),
-				waypointX, mouseX, mouseY);
-		drawTextField(graphics, "waypoint.y", 412, 152, 86, 24,
-				Component.translatable("verityvisuals.waypoint.y.placeholder"),
-				waypointY, mouseX, mouseY);
-		drawTextField(graphics, "waypoint.z", 506, 152, 92, 24,
-				Component.translatable("verityvisuals.waypoint.z.placeholder"),
-				waypointZ, mouseX, mouseY);
+		drawTextField(graphics, "waypoint.name", 318, 112, 280, 24, mouseX, mouseY);
+		drawTextField(graphics, "waypoint.x", 318, 152, 86, 24, mouseX, mouseY);
+		drawTextField(graphics, "waypoint.y", 412, 152, 86, 24, mouseX, mouseY);
+		drawTextField(graphics, "waypoint.z", 506, 152, 92, 24, mouseX, mouseY);
 		drawButton(graphics, "waypointNew", 318, 192, 130, 28,
 				Component.translatable("verityvisuals.waypoint.new"), mouseX, mouseY);
 		drawButton(graphics, "waypointSave", 456, 192, 142, 28,
@@ -375,12 +442,17 @@ public final class VerityVisualsScreen extends Screen {
 		drawColorButton(graphics, "waypointColor", 318, 272, 280, 28,
 				Component.translatable("verityvisuals.setting.change_color"),
 				selectedWaypoint >= 0 && selectedWaypoint < VisualSettings.waypoints.size()
-						? VisualSettings.waypoints.get(selectedWaypoint).color : 0xFFFFC900,
+						? VisualSettings.waypoints.get(selectedWaypoint).color
+						: 0xFFFFC900,
 				mouseX, mouseY);
 	}
 
 	private void drawTextField(GuiGraphics graphics, String id, int x, int y, int width, int height,
-			@NonNull Component placeholder, @NonNull String value, float mouseX, float mouseY) {
+			float mouseX, float mouseY) {
+		EditBox input = textInput(id);
+		if (input == null) {
+			return;
+		}
 		boolean focused = id.equals(activeTextField);
 		float hover = inside(mouseX, mouseY, x, y, width, height) ? 1.0F : 0.0F;
 		graphics.fill(x, y, x + width, y + height,
@@ -388,40 +460,19 @@ public final class VerityVisualsScreen extends Screen {
 		if (focused) {
 			graphics.fill(x, y, x + width, y + 2, VisualSettings.menuAccentColor);
 		}
-		int textX = x + 8;
-		int textY = y + (height - 8) / 2;
-		if (value.isEmpty()) {
-			graphics.drawString(font, fitText(placeholder, width - (focused ? 20 : 16)),
-					textX + (focused ? 4 : 0), textY, 0xAA92969D, false);
-			if (focused && cursorVisible()) {
-				graphics.fill(textX, textY - 1, textX + 1, textY + 9, 0xFFB4B7BD);
-			}
-			return;
-		}
-		int caret = Math.min(textCarets.getOrDefault(id, value.length()), value.length());
-		TextView textView = textView(value, caret, width - 16);
-		graphics.drawString(font, textView.text, textX, textY, TEXT, false);
-		if (focused && cursorVisible()) {
-			int cursorX = textX + font.width(Objects.requireNonNull(value.substring(textView.start, caret)));
-			graphics.fill(cursorX, textY - 1, cursorX + 1, textY + 9, TEXT);
-		}
+		input.render(graphics, Math.round(mouseX), Math.round(mouseY), 0.0F);
 	}
 
 	private void drawAutoSwapTab(GuiGraphics graphics, float mouseX, float mouseY) {
 		drawMiniToggle(graphics, "autoswap.enabled", 24, 92,
 				Component.translatable("verityvisuals.state.enabled"), VisualSettings.autoSwapEnabled,
 				mouseX, mouseY);
-		drawTextField(graphics, "autoswap.item", 24, 126, 280, 24,
-				Component.translatable("verityvisuals.autoswap.item_hint"),
-				autoSwapItemDraft, mouseX, mouseY);
+		drawTextField(graphics, "autoswap.item", 24, 126, 280, 24, mouseX, mouseY);
 		drawButton(graphics, "autoswap.save", 314, 126, 140, 24,
 				Component.translatable("verityvisuals.autoswap.save"), mouseX, mouseY);
-		@NonNull String itemIdText = Objects.requireNonNull(autoSwapItemDraft.strip());
-		Identifier itemId = Identifier.tryParse(itemIdText);
-		boolean validItem = itemId != null && itemIdText.equals(itemId.toString())
-				&& BuiltInRegistries.ITEM.containsKey(itemId);
-		if (!autoSwapItemDraft.isEmpty() && !validItem) {
-			graphics.drawString(font, Component.translatable("verityvisuals.autoswap.invalid_item"),
+		String validationError = autoSwapValidationError;
+		if (validationError != null) {
+			graphics.drawString(font, Component.translatable(validationError),
 					24, 158, 0xFFFF7777, false);
 		}
 		graphics.drawString(font, Component.translatable("verityvisuals.autoswap.activation_key"),
@@ -547,96 +598,83 @@ public final class VerityVisualsScreen extends Screen {
 		return Component.literal(text.substring(0, end) + ellipsis);
 	}
 
-	private TextView textView(@NonNull String value, int caret, int maxWidth) {
-		int safeWidth = Math.max(1, maxWidth);
-		int start = Math.min(caret, value.length());
-		while (start > 0 && font.width(Objects.requireNonNull(value.substring(start, caret))) > safeWidth - 1) {
-			start = previousOffset(value, start);
-		}
-		int end = caret;
-		while (end < value.length()) {
-			int next = nextOffset(value, end);
-			if (font.width(Objects.requireNonNull(value.substring(start, next))) > safeWidth) {
-				break;
-			}
-			end = next;
-		}
-		return new TextView(Objects.requireNonNull(value.substring(start, end)), start);
-	}
-
-	private void placeCaretAtMouse(String id, float mouseOffset) {
-		String value = textFieldValue(id);
-		if (value.isEmpty()) {
-			textCarets.put(id, 0);
-			return;
-		}
-		TextView visible = textView(value, textCarets.getOrDefault(id, value.length()), fieldWidth(id) - 16);
-		int targetX = Math.max(0, (int) mouseOffset);
-		int caret = visible.start;
-		while (caret < value.length()) {
-			int next = nextOffset(value, caret);
-			if (font.width(Objects.requireNonNull(value.substring(visible.start, next))) > targetX) {
-				break;
-			}
-			caret = next;
-		}
-		textCarets.put(id, caret);
-	}
-
-	private static boolean cursorVisible() {
-		return (System.currentTimeMillis() / 500L & 1L) == 0L;
-	}
-
 	private static int previousOffset(String value, int offset) {
 		return offset <= 0 ? 0 : offset - Character.charCount(value.codePointBefore(offset));
 	}
 
-	private static int nextOffset(String value, int offset) {
-		return offset >= value.length() ? value.length()
-				: offset + Character.charCount(value.codePointAt(offset));
-	}
-
-	private @NonNull String textFieldValue(String id) {
+	private @Nullable EditBox textInput(String id) {
 		return switch (id) {
-			case "waypoint.name" -> waypointName;
-			case "waypoint.x" -> waypointX;
-			case "waypoint.y" -> waypointY;
-			case "waypoint.z" -> waypointZ;
-			case "autoswap.item" -> autoSwapItemDraft;
-			default -> "";
+			case "waypoint.name" -> waypointNameInput;
+			case "waypoint.x" -> waypointXInput;
+			case "waypoint.y" -> waypointYInput;
+			case "waypoint.z" -> waypointZInput;
+			case "autoswap.item" -> autoSwapItemInput;
+			default -> null;
 		};
 	}
 
-	private int fieldWidth(String id) {
-		return switch (id) {
-			case "waypoint.name" -> 280;
-			case "waypoint.x", "waypoint.y" -> 86;
-			case "waypoint.z" -> 92;
-			case "autoswap.item" -> 280;
-			default -> 0;
-		};
+	private @Nullable EditBox activeTextInput() {
+		return activeTextField == null ? null : textInput(activeTextField);
 	}
 
-	private boolean activeFieldContains(float mouseX, float mouseY) {
-		if (activeTextField == null) {
-			return false;
+	private void setActiveTextField(@Nullable String id) {
+		activeTextField = id;
+		if (waypointNameInput != null) {
+			waypointNameInput.setFocused("waypoint.name".equals(id));
 		}
-		return switch (activeTextField) {
-			case "waypoint.name" -> selectedTab == Tab.WAYPOINTS
-					&& inside(mouseX, mouseY, 318, 112, 280, 24);
-			case "waypoint.x" -> selectedTab == Tab.WAYPOINTS
-					&& inside(mouseX, mouseY, 318, 152, 86, 24);
-			case "waypoint.y" -> selectedTab == Tab.WAYPOINTS
-					&& inside(mouseX, mouseY, 412, 152, 86, 24);
-			case "waypoint.z" -> selectedTab == Tab.WAYPOINTS
-					&& inside(mouseX, mouseY, 506, 152, 92, 24);
-			case "autoswap.item" -> selectedTab == Tab.AUTO_SWAP
-					&& inside(mouseX, mouseY, 24, 126, 280, 24);
-			default -> false;
-		};
+		if (waypointXInput != null) {
+			waypointXInput.setFocused("waypoint.x".equals(id));
+		}
+		if (waypointYInput != null) {
+			waypointYInput.setFocused("waypoint.y".equals(id));
+		}
+		if (waypointZInput != null) {
+			waypointZInput.setFocused("waypoint.z".equals(id));
+		}
+		if (autoSwapItemInput != null) {
+			autoSwapItemInput.setFocused("autoswap.item".equals(id));
+		}
 	}
 
-	private record TextView(@NonNull String text, int start) {
+	private @Nullable String textFieldAt(float mouseX, float mouseY) {
+		if (selectedTab == Tab.WAYPOINTS) {
+			if (inside(mouseX, mouseY, 318, 112, 280, 24)) {
+				return "waypoint.name";
+			}
+			if (inside(mouseX, mouseY, 318, 152, 86, 24)) {
+				return "waypoint.x";
+			}
+			if (inside(mouseX, mouseY, 412, 152, 86, 24)) {
+				return "waypoint.y";
+			}
+			if (inside(mouseX, mouseY, 506, 152, 92, 24)) {
+				return "waypoint.z";
+			}
+		} else if (selectedTab == Tab.AUTO_SWAP
+				&& inside(mouseX, mouseY, 24, 126, 280, 24)) {
+			return "autoswap.item";
+		}
+		return null;
+	}
+
+	private static boolean isCoordinateInput(String value) {
+		return value.codePoints().allMatch(codePoint -> Character.isDigit(codePoint)
+				|| codePoint == '-' || codePoint == '.' || codePoint == ',');
+	}
+
+	private void updateWaypointInputs() {
+		if (waypointNameInput != null) {
+			waypointNameInput.setValue(waypointName);
+		}
+		if (waypointXInput != null) {
+			waypointXInput.setValue(waypointX);
+		}
+		if (waypointYInput != null) {
+			waypointYInput.setValue(waypointY);
+		}
+		if (waypointZInput != null) {
+			waypointZInput.setValue(waypointZ);
+		}
 	}
 
 	private void drawResetConfirmation(GuiGraphics graphics, float mouseX, float mouseY) {
@@ -657,7 +695,7 @@ public final class VerityVisualsScreen extends Screen {
 		for (int index = 0; index < TABS.length; index++) {
 			if (inside(mouseX, mouseY, tabX(index), 43, 98, 25)) {
 				Tab next = TABS[index];
-				activeTextField = null;
+				setActiveTextField(null);
 				capturingAutoSwapKey = false;
 				if (selectedTab != next) {
 					selectedTab = next;
@@ -686,12 +724,18 @@ public final class VerityVisualsScreen extends Screen {
 			draggingSlider = "hatOpacity";
 		} else if (selectedTab == Tab.VISUALS && inside(mouseX, mouseY, 326, 378, 270, 12)) {
 			draggingSlider = "brightness";
-		} else if (selectedTab == Tab.EFFECTS && inside(mouseX, mouseY, 32, 157, 280, 12)) {
-			draggingSlider = "deathDuration";
-		} else if (selectedTab == Tab.EFFECTS && inside(mouseX, mouseY, 32, 269, 280, 12)) {
+		} else if (selectedTab == Tab.EFFECTS && inside(mouseX, mouseY, 32, 130, 280, 12)) {
 			draggingSlider = "hitDuration";
-		} else if (selectedTab == Tab.EFFECTS && inside(mouseX, mouseY, 344, 269, 280, 12)) {
-			draggingSlider = "hitIntensity";
+		} else if (selectedTab == Tab.EFFECTS && inside(mouseX, mouseY, 344, 130, 280, 12)) {
+			draggingSlider = "hitParticleCount";
+		} else if (selectedTab == Tab.EFFECTS && inside(mouseX, mouseY, 32, 174, 280, 12)) {
+			draggingSlider = "hitParticleSize";
+		} else if (selectedTab == Tab.EFFECTS && inside(mouseX, mouseY, 344, 248, 280, 12)) {
+			draggingSlider = "killDuration";
+		} else if (selectedTab == Tab.EFFECTS && inside(mouseX, mouseY, 32, 296, 280, 12)) {
+			draggingSlider = "effectCount";
+		} else if (selectedTab == Tab.EFFECTS && inside(mouseX, mouseY, 344, 296, 280, 12)) {
+			draggingSlider = "effectSize";
 		} else if (selectedTab == Tab.SETTINGS && inside(mouseX, mouseY, 30, 120, 270, 12)) {
 			draggingSlider = "menuScale";
 		} else if (selectedTab == Tab.SETTINGS && inside(mouseX, mouseY, 30, 182, 270, 12)) {
@@ -717,9 +761,13 @@ public final class VerityVisualsScreen extends Screen {
 			case "hatHeight" -> VisualSettings.chinaHatHeight = lerp(0.25F, 1.0F, fraction);
 			case "hatOpacity" -> VisualSettings.chinaHatOpacity = lerp(0.1F, 1.0F, fraction);
 			case "brightness" -> VisualSettings.brightness = lerp(0.6F, 1.0F, fraction);
-			case "deathDuration" -> VisualSettings.deathEffectDuration = lerp(0.5F, 8.0F, fraction);
 			case "hitDuration" -> VisualSettings.hitEffectDuration = lerp(0.1F, 2.0F, fraction);
-			case "hitIntensity" -> VisualSettings.hitEffectIntensity = lerp(0.1F, 1.0F, fraction);
+			case "hitParticleCount" -> VisualSettings.hitEffectParticleCount =
+					Math.round(lerp(6.0F, 80.0F, fraction));
+			case "hitParticleSize" -> VisualSettings.hitEffectParticleSize = lerp(0.2F, 2.0F, fraction);
+			case "effectCount" -> VisualSettings.effectParticleCount = Math.round(lerp(6.0F, 80.0F, fraction));
+			case "effectSize" -> VisualSettings.effectParticleSize = lerp(0.2F, 2.0F, fraction);
+			case "killDuration" -> VisualSettings.killEffectDuration = lerp(0.5F, 5.0F, fraction);
 			case "menuScale" -> VisualSettings.menuScale = lerp(minimumMenuScale(), maximumMenuScale(), fraction);
 			case "menuTransparency" -> VisualSettings.menuTransparency = lerp(0.45F, 1.0F, fraction);
 			case "animationIntensity" -> VisualSettings.animationIntensity = lerp(0.0F, 1.5F, fraction);
@@ -731,17 +779,21 @@ public final class VerityVisualsScreen extends Screen {
 	private int sliderStart(String id) {
 		return switch (id) {
 			case "hudScale", "elementScale", "hatSize", "hatOpacity", "outlineThickness", "brightness",
-					"deathDuration", "hitDuration", "menuScale", "menuTransparency" -> {
+					"hitDuration", "hitParticleSize", "effectSize", "menuScale", "menuTransparency",
+					"killDuration" -> {
 				if (id.equals("hudScale") || id.equals("elementScale"))
 					yield 262;
 				if (id.equals("hatSize") || id.equals("hatOpacity") || id.equals("outlineThickness"))
 					yield 30;
 				if (id.equals("brightness"))
 					yield 326;
-				if (id.equals("deathDuration") || id.equals("hitDuration"))
+				if (id.equals("hitDuration") || id.equals("hitParticleSize"))
 					yield 32;
+				if (id.equals("killDuration") || id.equals("effectSize"))
+					yield 344;
 				yield 30;
 			}
+			case "hitParticleCount", "effectCount" -> id.equals("hitParticleCount") ? 344 : 32;
 			case "hatHeight", "hitIntensity", "animationIntensity" ->
 				id.equals("hatHeight") || id.equals("animationIntensity") ? 326 : 344;
 			default -> 0;
@@ -751,7 +803,9 @@ public final class VerityVisualsScreen extends Screen {
 	private int sliderWidth(String id) {
 		return id.equals("hudScale") ? 160
 				: id.equals("hitIntensity") || id.equals("animationIntensity") || id.equals("hatHeight") ? 270
-						: id.equals("deathDuration") || id.equals("hitDuration") ? 280 : 270;
+						: id.equals("hitDuration") || id.equals("hitParticleCount")
+								|| id.equals("hitParticleSize") || id.equals("effectCount")
+								|| id.equals("effectSize") || id.equals("killDuration") ? 280 : 270;
 	}
 
 	private boolean handleClick(float mouseX, float mouseY) {
@@ -784,10 +838,11 @@ public final class VerityVisualsScreen extends Screen {
 				} else if (selectedHud == HudModule.INVENTORY && handleLegacyHudClick(mouseX, mouseY)) {
 					// Legacy component toggles are handled without changing their saved setting
 					// model.
-				} else if (inside(mouseX, mouseY, 18, 93, 214, 261)) {
+				} else if (inside(mouseX, mouseY, 18, 93,
+						214, HudModule.visibleModules().size() * 24)) {
 					int index = ((int) mouseY - 93) / 24;
-					if (index >= 0 && index < HudModule.values().length) {
-						HudModule module = HudModule.values()[index];
+					if (index >= 0 && index < HudModule.visibleModules().size()) {
+						HudModule module = HudModule.visibleModules().get(index);
 						if (mouseX >= 188) {
 							toggleHud(module);
 						} else {
@@ -814,14 +869,28 @@ public final class VerityVisualsScreen extends Screen {
 				}
 			}
 			case EFFECTS -> {
-				if (insideToggle(mouseX, mouseY, 604, 93)) {
-					VisualSettings.deathEffectEnabled = !VisualSettings.deathEffectEnabled;
-				} else if (inside(mouseX, mouseY, 344, 146, 180, 25)) {
-					VisualSettings.deathEffectColor = nextColor(VisualSettings.deathEffectColor);
-				} else if (insideToggle(mouseX, mouseY, 604, 206)) {
+				if (insideToggle(mouseX, mouseY, 604, 84)) {
 					VisualSettings.hitEffectEnabled = !VisualSettings.hitEffectEnabled;
-				} else if (inside(mouseX, mouseY, 32, 312, 180, 25)) {
+				} else if (inside(mouseX, mouseY, 344, 164, 280, 25)) {
 					VisualSettings.hitEffectColor = nextColor(VisualSettings.hitEffectColor);
+				} else if (insideToggle(mouseX, mouseY, 604, 213)) {
+					VisualSettings.killEffectEnabled = !VisualSettings.killEffectEnabled;
+				} else if (inside(mouseX, mouseY, 32, 242, 280, 25)) {
+					VisualSettings.killEffectType = switch (VisualSettings.killEffectType) {
+						case "EXPLOSION" -> "BEAM";
+						case "BEAM" -> "RING";
+						case "RING" -> "SPARKLES";
+						default -> "EXPLOSION";
+					};
+				} else if (inside(mouseX, mouseY, 32, 315, 280, 25)) {
+					VisualSettings.effectColorMode = switch (VisualSettings.effectColorMode) {
+						case "THEME" -> "WHITE";
+						case "WHITE" -> "CUSTOM";
+						default -> "THEME";
+					};
+				} else if ("CUSTOM".equals(VisualSettings.effectColorMode)
+						&& inside(mouseX, mouseY, 344, 315, 280, 25)) {
+					VisualSettings.effectCustomColor = nextColor(VisualSettings.effectCustomColor);
 				} else {
 					return false;
 				}
@@ -839,25 +908,14 @@ public final class VerityVisualsScreen extends Screen {
 				}
 			}
 			case WAYPOINTS -> {
-				if (inside(mouseX, mouseY, 318, 112, 280, 24)) {
-					activeTextField = "waypoint.name";
-					placeCaretAtMouse(activeTextField, mouseX - 326);
-				} else if (inside(mouseX, mouseY, 318, 152, 86, 24)) {
-					activeTextField = "waypoint.x";
-					placeCaretAtMouse(activeTextField, mouseX - 326);
-				} else if (inside(mouseX, mouseY, 412, 152, 86, 24)) {
-					activeTextField = "waypoint.y";
-					placeCaretAtMouse(activeTextField, mouseX - 420);
-				} else if (inside(mouseX, mouseY, 506, 152, 92, 24)) {
-					activeTextField = "waypoint.z";
-					placeCaretAtMouse(activeTextField, mouseX - 514);
-				} else if (inside(mouseX, mouseY, 318, 192, 130, 28)) {
+				if (inside(mouseX, mouseY, 318, 192, 130, 28)) {
 					selectedWaypoint = -1;
 					waypointName = "";
 					waypointX = "";
 					waypointY = "";
 					waypointZ = "";
-					activeTextField = null;
+					updateWaypointInputs();
+					setActiveTextField(null);
 				} else if (inside(mouseX, mouseY, 456, 192, 142, 28)) {
 					saveWaypoint();
 				} else if (inside(mouseX, mouseY, 318, 272, 280, 28) && selectedWaypoint >= 0
@@ -872,6 +930,8 @@ public final class VerityVisualsScreen extends Screen {
 						waypointX = "";
 						waypointY = "";
 						waypointZ = "";
+						updateWaypointInputs();
+						setActiveTextField(null);
 					}
 				} else if (inside(mouseX, mouseY, 456, 232, 142, 28)) {
 					useCurrentPosition();
@@ -897,6 +957,7 @@ public final class VerityVisualsScreen extends Screen {
 							waypointX = Objects.requireNonNull(Double.toString(selected.x));
 							waypointY = Objects.requireNonNull(Double.toString(selected.y));
 							waypointZ = Objects.requireNonNull(Double.toString(selected.z));
+							updateWaypointInputs();
 							if (insideToggle(mouseX, mouseY, 250, y + 4)) {
 								Waypoint waypoint = VisualSettings.waypoints.get(index);
 								waypoint.enabled = !waypoint.enabled;
@@ -909,21 +970,29 @@ public final class VerityVisualsScreen extends Screen {
 			case AUTO_SWAP -> {
 				if (insideToggle(mouseX, mouseY, 158, 94)) {
 					VisualSettings.autoSwapEnabled = !VisualSettings.autoSwapEnabled;
-				} else if (inside(mouseX, mouseY, 24, 126, 280, 24)) {
-					activeTextField = "autoswap.item";
-					placeCaretAtMouse(activeTextField, mouseX - 32);
 				} else if (inside(mouseX, mouseY, 314, 126, 140, 24)) {
 					String itemIdText = autoSwapItemDraft;
-					Identifier itemId = Identifier.tryParse(Objects.requireNonNull(itemIdText.strip()));
+					if (itemIdText.isBlank()) {
+						autoSwapValidationError = "verityvisuals.autoswap.item_required";
+						notify(autoSwapValidationError);
+						return true;
+					}
+					Identifier itemId = Identifier.tryParse(
+							Objects.requireNonNull(itemIdText.strip()));
 					if (itemId == null || !BuiltInRegistries.ITEM.containsKey(itemId)) {
-						notify("verityvisuals.autoswap.invalid_item");
+						autoSwapValidationError = "verityvisuals.autoswap.invalid_item";
+						notify(autoSwapValidationError);
 						return true;
 					}
 					VisualSettings.autoSwapItemId = itemId.toString();
 					autoSwapItemDraft = VisualSettings.autoSwapItemId;
+					if (autoSwapItemInput != null) {
+						autoSwapItemInput.setValue(autoSwapItemDraft);
+					}
+					autoSwapValidationError = null;
 					notify("verityvisuals.notification.saved");
 				} else if (inside(mouseX, mouseY, 24, 196, 260, 28)) {
-					activeTextField = null;
+					setActiveTextField(null);
 					capturingAutoSwapKey = true;
 				}
 			}
@@ -951,11 +1020,12 @@ public final class VerityVisualsScreen extends Screen {
 	}
 
 	private Component tooltipAt(float mouseX, float mouseY) {
-		if (selectedTab == Tab.HUD && inside(mouseX, mouseY, 18, 93, 214, 261)) {
+		if (selectedTab == Tab.HUD && inside(mouseX, mouseY, 18, 93,
+				214, HudModule.visibleModules().size() * 24)) {
 			int index = ((int) mouseY - 93) / 24;
-			if (index >= 0 && index < HudModule.values().length) {
+			if (index >= 0 && index < HudModule.visibleModules().size()) {
 				return Component.translatable("verityvisuals.hud.module."
-						+ HudModule.values()[index].id() + ".description");
+						+ HudModule.visibleModules().get(index).id() + ".description");
 			}
 		}
 		if (selectedTab == Tab.HUD && inside(mouseX, mouseY, 262, 143, 160, 12)) {
@@ -991,12 +1061,17 @@ public final class VerityVisualsScreen extends Screen {
 			}
 		}
 		if (selectedTab == Tab.EFFECTS) {
-			if (inside(mouseX, mouseY, 32, 157, 280, 12)
-					|| inside(mouseX, mouseY, 32, 269, 280, 12)) {
+			if (inside(mouseX, mouseY, 32, 130, 280, 12)
+					|| inside(mouseX, mouseY, 344, 248, 280, 12)) {
 				return Component.translatable("verityvisuals.effects.duration.tooltip");
 			}
-			if (inside(mouseX, mouseY, 344, 269, 280, 12)) {
-				return Component.translatable("verityvisuals.effects.intensity.tooltip");
+			if (inside(mouseX, mouseY, 344, 130, 280, 12)
+					|| inside(mouseX, mouseY, 32, 296, 280, 12)) {
+				return Component.translatable("verityvisuals.effects.particle_count");
+			}
+			if (inside(mouseX, mouseY, 32, 174, 280, 12)
+					|| inside(mouseX, mouseY, 344, 296, 280, 12)) {
+				return Component.translatable("verityvisuals.effects.particle_size");
 			}
 		}
 		if (selectedTab == Tab.SETTINGS) {
@@ -1039,109 +1114,6 @@ public final class VerityVisualsScreen extends Screen {
 			return "overworld";
 		}
 		return Waypoint.sanitizeDimension(minecraft.level.dimension().identifier().toString());
-	}
-
-	private void appendToTextField(String text) {
-		if (activeTextField == null) {
-			return;
-		}
-		String id = activeTextField;
-		String current = textFieldValue(id);
-		int caret = Math.min(textCarets.getOrDefault(id, current.length()), current.length());
-		String accepted = id.startsWith("waypoint.") && !id.equals("waypoint.name")
-				? coordinateCharacters(text) : text.replace('\n', ' ').replace('\r', ' ');
-		int maximum = id.equals("autoswap.item") ? 64 : id.equals("waypoint.name") ? 32 : 16;
-		String candidate = limitInput(current.substring(0, caret) + accepted + current.substring(caret), maximum);
-		int nextCaret = Math.min(candidate.length(), caret + accepted.length());
-		switch (id) {
-			case "waypoint.name" -> waypointName = candidate;
-			case "waypoint.x" -> waypointX = candidate;
-			case "waypoint.y" -> waypointY = candidate;
-			case "waypoint.z" -> waypointZ = candidate;
-			case "autoswap.item" -> autoSwapItemDraft = candidate;
-			default -> {
-				return;
-			}
-		}
-		textCarets.put(id, nextCaret);
-	}
-
-	private void updateTextField() {
-		if (activeTextField == null) {
-			return;
-		}
-		String id = activeTextField;
-		String value = textFieldValue(id);
-		int caret = Math.min(textCarets.getOrDefault(id, value.length()), value.length());
-		if (caret == 0) {
-			return;
-		}
-		int previous = previousOffset(value, caret);
-		setTextFieldValue(id, value.substring(0, previous) + value.substring(caret));
-		textCarets.put(id, previous);
-	}
-
-	private static String limitInput(String value, int length) {
-		int end = 0;
-		for (int count = 0; count < length && end < value.length(); count++) {
-			end = nextOffset(value, end);
-		}
-		return value.substring(0, end).replace('\n', ' ').replace('\r', ' ');
-	}
-
-	private static String coordinateCharacters(String text) {
-		StringBuilder filtered = new StringBuilder(text.length());
-		for (int index = 0; index < text.length(); index++) {
-			char character = text.charAt(index);
-			if (Character.isDigit(character) || character == '-' || character == '.'
-					|| character == ',') {
-				filtered.append(character);
-			}
-		}
-		return filtered.toString();
-	}
-
-	private void setTextFieldValue(String id, @NonNull String value) {
-		switch (id) {
-			case "waypoint.name" -> waypointName = value;
-			case "waypoint.x" -> waypointX = value;
-			case "waypoint.y" -> waypointY = value;
-			case "waypoint.z" -> waypointZ = value;
-			case "autoswap.item" -> autoSwapItemDraft = value;
-			default -> {
-			}
-		}
-	}
-
-	private void deleteForward() {
-		if (activeTextField == null) {
-			return;
-		}
-		String id = activeTextField;
-		String value = textFieldValue(id);
-		int caret = Math.min(textCarets.getOrDefault(id, value.length()), value.length());
-		if (caret >= value.length()) {
-			return;
-		}
-		int next = nextOffset(value, caret);
-		setTextFieldValue(id, value.substring(0, caret) + value.substring(next));
-	}
-
-	private void moveCaret(int key) {
-		if (activeTextField == null) {
-			return;
-		}
-		String id = activeTextField;
-		String value = textFieldValue(id);
-		int caret = Math.min(textCarets.getOrDefault(id, value.length()), value.length());
-		int nextCaret = switch (key) {
-			case GLFW.GLFW_KEY_LEFT -> previousOffset(value, caret);
-			case GLFW.GLFW_KEY_RIGHT -> nextOffset(value, caret);
-			case GLFW.GLFW_KEY_HOME -> 0;
-			case GLFW.GLFW_KEY_END -> value.length();
-			default -> caret;
-		};
-		textCarets.put(id, nextCaret);
 	}
 
 	private boolean isAutoSwapKeyButton(float mouseX, float mouseY) {
@@ -1196,6 +1168,7 @@ public final class VerityVisualsScreen extends Screen {
 		waypointX = Objects.requireNonNull(String.format(Locale.ROOT, "%.1f", position.x));
 		waypointY = Objects.requireNonNull(String.format(Locale.ROOT, "%.1f", position.y));
 		waypointZ = Objects.requireNonNull(String.format(Locale.ROOT, "%.1f", position.z));
+		updateWaypointInputs();
 		notify("verityvisuals.waypoint.current");
 	}
 
@@ -1212,28 +1185,29 @@ public final class VerityVisualsScreen extends Screen {
 	}
 
 	private Layout getLayout(float animation) {
-		float widthScale = Math.max(0.25F, (width - 32.0F) / PANEL_WIDTH);
-		float heightScale = Math.max(0.25F, (height - 32.0F) / PANEL_HEIGHT);
-		float fitScale = Math.min(widthScale, heightScale);
 		float desiredScale = effectiveMenuScale() * (VisualSettings.compactMode ? 0.9F : 1.0F);
-		float scale = Math.max(0.25F, Math.min(fitScale, desiredScale));
+		float scale = Math.min(fitScale(), desiredScale);
 		float openingScale = 1.0F - 0.035F * VisualSettings.animationIntensity * (1.0F - animation);
 		scale *= Math.max(0.8F, openingScale);
-		scale = Math.max(0.25F, scale);
 		return new Layout(scale, (width - PANEL_WIDTH * scale) / 2.0F,
 				(height - PANEL_HEIGHT * scale) / 2.0F);
 	}
 
+	private float fitScale() {
+		float horizontalMargin = Math.min(32.0F, width * 0.1F);
+		float verticalMargin = Math.min(32.0F, height * 0.1F);
+		float widthScale = Math.max(0.001F, (width - horizontalMargin) / PANEL_WIDTH);
+		float heightScale = Math.max(0.001F, (height - verticalMargin) / PANEL_HEIGHT);
+		return Math.min(widthScale, heightScale);
+	}
+
 	private float maximumMenuScale() {
-		float widthScale = Math.max(0.25F, (width - 32.0F) / PANEL_WIDTH);
-		float heightScale = Math.max(0.25F, (height - 32.0F) / PANEL_HEIGHT);
 		float compactFactor = VisualSettings.compactMode ? 0.9F : 1.0F;
-		float maximumFitScale = Math.min(widthScale, heightScale) / compactFactor;
-		return Math.max(0.25F, Math.min(1.25F, maximumFitScale));
+		return Math.max(0.001F, Math.min(1.25F, fitScale() / compactFactor));
 	}
 
 	private float minimumMenuScale() {
-		return Math.min(0.75F, maximumMenuScale());
+		return Math.min(0.75F, maximumMenuScale() * 0.75F);
 	}
 
 	private float effectiveMenuScale() {
@@ -1307,13 +1281,29 @@ public final class VerityVisualsScreen extends Screen {
 			return true;
 		}
 		float contentMouseX = mouseX - tabTransitionOffset();
-		if (activeTextField != null && !activeFieldContains(contentMouseX, mouseY)) {
-			activeTextField = null;
+		String textField = textFieldAt(contentMouseX, mouseY);
+		if (textField != null) {
+			setActiveTextField(textField);
+			if ("autoswap.item".equals(textField)) {
+				autoSwapValidationError = null;
+			}
+			EditBox input = textInput(textField);
+			if (input != null) {
+				input.mouseClicked(new MouseButtonEvent(contentMouseX, mouseY, event.buttonInfo()),
+						doubleClick);
+			}
+			return true;
+		}
+		if (activeTextField != null) {
+			setActiveTextField(null);
 		}
 		if (capturingAutoSwapKey && !isAutoSwapKeyButton(contentMouseX, mouseY)) {
 			capturingAutoSwapKey = false;
 		}
 		if (beginSliderDrag(contentMouseX, mouseY)) {
+			if ("menuScale".equals(draggingSlider)) {
+				sliderDragLayout = layout;
+			}
 			return true;
 		}
 		if (handleClick(contentMouseX, mouseY)) {
@@ -1325,9 +1315,20 @@ public final class VerityVisualsScreen extends Screen {
 	@Override
 	public boolean mouseDragged(@NonNull MouseButtonEvent event, double deltaX, double deltaY) {
 		if (draggingSlider == null) {
+			EditBox input = activeTextInput();
+			if (input != null) {
+				Layout layout = getLayout(animationProgress());
+				MouseButtonEvent panelEvent = new MouseButtonEvent(
+						layout.toPanelX(event.x()) - tabTransitionOffset(),
+						layout.toPanelY(event.y()), event.buttonInfo());
+				return input.mouseDragged(panelEvent,
+						deltaX / layout.scale, deltaY / layout.scale);
+			}
 			return super.mouseDragged(event, deltaX, deltaY);
 		}
-		Layout layout = getLayout(animationProgress());
+		Layout layout = "menuScale".equals(draggingSlider) && sliderDragLayout != null
+				? sliderDragLayout
+				: getLayout(animationProgress());
 		applySlider(layout.toPanelX(event.x()) - tabTransitionOffset());
 		return true;
 	}
@@ -1341,8 +1342,18 @@ public final class VerityVisualsScreen extends Screen {
 	public boolean mouseReleased(@NonNull MouseButtonEvent event) {
 		if (draggingSlider != null) {
 			draggingSlider = null;
+			sliderDragLayout = null;
 			VisualSettings.save();
 			notify("verityvisuals.notification.saved");
+			return true;
+		}
+		EditBox input = activeTextInput();
+		if (input != null) {
+			Layout layout = getLayout(animationProgress());
+			MouseButtonEvent panelEvent = new MouseButtonEvent(
+					layout.toPanelX(event.x()) - tabTransitionOffset(),
+					layout.toPanelY(event.y()), event.buttonInfo());
+			input.mouseReleased(panelEvent);
 			return true;
 		}
 		return super.mouseReleased(event);
@@ -1370,23 +1381,18 @@ public final class VerityVisualsScreen extends Screen {
 			return true;
 		}
 		if (event.key() == GLFW.GLFW_KEY_ESCAPE) {
-			if (resetConfirmation) {
+			if (activeTextField != null) {
+				setActiveTextField(null);
+			} else if (resetConfirmation) {
 				resetConfirmation = false;
 			} else {
 				requestClose();
 			}
 			return true;
 		}
-		if (activeTextField != null) {
-			switch (event.key()) {
-				case GLFW.GLFW_KEY_BACKSPACE -> updateTextField();
-				case GLFW.GLFW_KEY_DELETE -> deleteForward();
-				case GLFW.GLFW_KEY_LEFT, GLFW.GLFW_KEY_RIGHT,
-						GLFW.GLFW_KEY_HOME, GLFW.GLFW_KEY_END -> moveCaret(event.key());
-				default -> {
-					return super.keyPressed(event);
-				}
-			}
+		EditBox input = activeTextInput();
+		if (input != null) {
+			input.keyPressed(event);
 			return true;
 		}
 		return super.keyPressed(event);
@@ -1394,9 +1400,9 @@ public final class VerityVisualsScreen extends Screen {
 
 	@Override
 	public boolean charTyped(@NonNull CharacterEvent event) {
-		if (activeTextField != null) {
-			appendToTextField(event.codepointAsString());
-			return true;
+		EditBox input = activeTextInput();
+		if (input != null) {
+			return input.charTyped(event);
 		}
 		return super.charTyped(event);
 	}
@@ -1416,6 +1422,7 @@ public final class VerityVisualsScreen extends Screen {
 	public void removed() {
 		if (draggingSlider != null) {
 			draggingSlider = null;
+			sliderDragLayout = null;
 			VisualSettings.save();
 		}
 		super.removed();

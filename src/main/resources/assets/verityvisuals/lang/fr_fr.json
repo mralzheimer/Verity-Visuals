@@ -143,6 +143,7 @@
   "verityvisuals.waypoint.invalid": "Coordonnées ou nom du point de cheminement invalide",
   "verityvisuals.waypoint.current": "Poste actuel pourvu",
   "verityvisuals.autoswap.item_hint": "ID exact, p. ex. minecraft:diamond_sword",
+  "verityvisuals.autoswap.item_required": "Saisissez un ID d'objet avant d'enregistrer",
   "verityvisuals.autoswap.invalid_item": "ID d'article inconnu",
   "verityvisuals.autoswap.not_in_hotbar": "Cet objet n'est pas dans la barre rapide",
   "verityvisuals.autoswap.save": "Enregistrer",
