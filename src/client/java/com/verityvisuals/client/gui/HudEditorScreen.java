@@ -54,7 +54,8 @@ public final class HudEditorScreen extends Screen {
 			Box box = new Box(x, y, boxWidth, 20);
 			boxes.put(module, box);
 			graphics.fill(x, y, x + boxWidth, y + 20, PANEL);
-			graphics.fill(x, y, x + 2, y + 20, VisualSettings.menuAccentColor);
+			graphics.fill(x, y, x + 2, y + 20,
+					VisualSettings.effectiveHudColor(module));
 			graphics.drawString(font, fitText(label, boxWidth - 16),
 					x + 8, y + 6, 0xFFF2F2F2, false);
 		}

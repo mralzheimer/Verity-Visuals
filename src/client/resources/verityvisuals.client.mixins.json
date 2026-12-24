@@ -4,7 +4,8 @@
   "refmap": "client-verityvisuals.refmap.json",
   "compatibilityLevel": "JAVA_21",
   "client": [
-    "FullBrightMixin"
+    "FullBrightMixin",
+    "MouseClickMixin"
   ],
   "injectors": {
     "defaultRequire": 1

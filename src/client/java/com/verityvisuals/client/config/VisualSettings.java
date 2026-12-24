@@ -33,13 +33,14 @@ public final class VisualSettings {
 	public static float chinaHatHeight = 0.3F;
 	public static float chinaHatOpacity = 0.8F;
 	public static int chinaHatColor = 0xFFFFC900;
-	public static float hudScale = 1.0F;
 	public static boolean showArmor = true;
 	public static boolean showInventory = true;
 	public static boolean showEffects = true;
 	public static boolean showVitals = true;
 	public static boolean showSelectedItem = true;
 	public static int hudColor = 0xFFFFFFFF;
+	public static boolean globalHudColorEnabled;
+	public static boolean globalHudScaleEnabled;
 	public static float brightness = 0.9F;
 	public static boolean deathEffectEnabled;
 	public static float deathEffectDuration = 2.5F;
@@ -57,13 +58,16 @@ public final class VisualSettings {
 	public static float killEffectDuration = 1.8F;
 	public static String effectColorMode = "THEME";
 	public static int effectCustomColor = 0xFFFFC900;
-	public static float menuScale = 1.0F;
+	public static float hudGlobalScale = 0.50F;
+	public static float menuScale = 0.50F;
 	public static int menuAccentColor = 0xFFFFC900;
 	public static float menuTransparency = 0.94F;
 	public static float animationIntensity = 1.0F;
-	public static boolean compactMode;
 	public static String selectedMenuTab = "HUD";
+	public static boolean menuGlowEnabled = true;
+	public static int cursorGlowColor = 0xFFFFC900;
 	public static final List<Waypoint> waypoints = new ArrayList<>();
+	public static boolean waypointThroughWallsEnabled = true;
 	public static boolean autoSwapEnabled;
 	public static @NonNull String autoSwapItemId = "";
 	public static int autoSwapKeyCode = GLFW.GLFW_KEY_G;
@@ -114,13 +118,14 @@ public final class VisualSettings {
 		chinaHatHeight = clamp(saved.chinaHatHeight, 0.25F, 1.0F, 0.3F);
 		chinaHatOpacity = clamp(saved.chinaHatOpacity, 0.1F, 1.0F, 0.8F);
 		chinaHatColor = saved.chinaHatColor;
-		hudScale = clamp(saved.hudScale, 0.5F, 2.0F, 1.0F);
 		showArmor = saved.showArmor;
 		showInventory = saved.showInventory;
 		showEffects = saved.showEffects;
 		showVitals = saved.showVitals;
 		showSelectedItem = saved.showSelectedItem;
 		hudColor = saved.hudColor;
+		globalHudColorEnabled = saved.globalHudColorEnabled;
+		globalHudScaleEnabled = saved.globalHudScaleEnabled;
 		brightness = clamp(saved.brightness, 0.6F, 1.0F, 0.9F);
 		if (saved.hudElements != null) {
 			for (HudModule module : HudModule.values()) {
@@ -154,15 +159,18 @@ public final class VisualSettings {
 			default -> "THEME";
 		};
 		effectCustomColor = saved.effectCustomColor == 0 ? 0xFFFFC900 : saved.effectCustomColor;
-		menuScale = clamp(saved.menuScale, 0.25F, 1.25F, 1.0F);
+		hudGlobalScale = clamp(saved.hudGlobalScale, 0.40F, 1.00F, 0.50F);
+		menuScale = clamp(saved.menuScale, 0.40F, 0.55F, 0.50F);
 		menuAccentColor = saved.menuAccentColor;
 		menuTransparency = clamp(saved.menuTransparency, 0.45F, 1.0F, 0.94F);
 		animationIntensity = clamp(saved.animationIntensity, 0.0F, 1.5F, 1.0F);
-		compactMode = saved.compactMode;
+		menuGlowEnabled = saved.menuGlowEnabled;
+		cursorGlowColor = saved.cursorGlowColor == 0 ? 0xFFFFC900 : saved.cursorGlowColor;
 		if (saved.selectedMenuTab != null && !saved.selectedMenuTab.isBlank()) {
 			selectedMenuTab = saved.selectedMenuTab;
 		}
 		waypoints.clear();
+		waypointThroughWallsEnabled = saved.waypointThroughWallsEnabled;
 		if (saved.waypoints != null) {
 			for (Waypoint waypoint : saved.waypoints) {
 				if (waypoint != null) {
@@ -211,13 +219,14 @@ public final class VisualSettings {
 		data.chinaHatHeight = chinaHatHeight;
 		data.chinaHatOpacity = chinaHatOpacity;
 		data.chinaHatColor = chinaHatColor;
-		data.hudScale = hudScale;
 		data.showArmor = showArmor;
 		data.showInventory = showInventory;
 		data.showEffects = showEffects;
 		data.showVitals = showVitals;
 		data.showSelectedItem = showSelectedItem;
 		data.hudColor = hudColor;
+		data.globalHudColorEnabled = globalHudColorEnabled;
+		data.globalHudScaleEnabled = globalHudScaleEnabled;
 		data.brightness = brightness;
 		data.hudElements = new EnumMap<>(hudElements);
 		data.deathEffectEnabled = deathEffectEnabled;
@@ -236,13 +245,16 @@ public final class VisualSettings {
 		data.killEffectDuration = killEffectDuration;
 		data.effectColorMode = effectColorMode;
 		data.effectCustomColor = effectCustomColor;
+		data.hudGlobalScale = hudGlobalScale;
 		data.menuScale = menuScale;
 		data.menuAccentColor = menuAccentColor;
 		data.menuTransparency = menuTransparency;
 		data.animationIntensity = animationIntensity;
-		data.compactMode = compactMode;
+		data.menuGlowEnabled = menuGlowEnabled;
+		data.cursorGlowColor = cursorGlowColor;
 		data.selectedMenuTab = selectedMenuTab;
 		data.waypoints = new ArrayList<>(waypoints);
+		data.waypointThroughWallsEnabled = waypointThroughWallsEnabled;
 		data.autoSwapEnabled = autoSwapEnabled;
 		data.autoSwapItemId = autoSwapItemId;
 		data.autoSwapKeyCode = autoSwapKeyCode;
@@ -254,14 +266,24 @@ public final class VisualSettings {
 		Map<HudModule, HudElementConfig> elements = new EnumMap<>(HudModule.class);
 		for (HudModule module : HudModule.values()) {
 			elements.put(module, new HudElementConfig(
-					module == HudModule.INVENTORY, -1, module.defaultY(), 1.0F, 0xFFFFFFFF));
+					module == HudModule.INVENTORY, -1, module.defaultY(), 0.50F, 0xFFFFFFFF));
 		}
 		return elements;
 	}
 
 	public static HudElementConfig hudElement(HudModule module) {
 		return hudElements.computeIfAbsent(module, key -> new HudElementConfig(
-				key == HudModule.INVENTORY, -1, key.defaultY(), 1.0F, 0xFFFFFFFF));
+				key == HudModule.INVENTORY, -1, key.defaultY(), 0.50F, 0xFFFFFFFF));
+	}
+
+	public static int effectiveHudColor(HudModule module) {
+		return globalHudColorEnabled ? hudColor : hudElement(module).color;
+	}
+
+	public static float effectiveHudScale(HudModule module) {
+		HudElementConfig config = hudElement(module);
+		float scale = globalHudScaleEnabled ? hudGlobalScale : config.scale;
+		return clamp(scale, 0.40F, 1.00F, 0.50F);
 	}
 
 	public static void resetToDefaults() {
@@ -277,13 +299,14 @@ public final class VisualSettings {
 		chinaHatHeight = 0.3F;
 		chinaHatOpacity = 0.8F;
 		chinaHatColor = 0xFFFFC900;
-		hudScale = 1.0F;
 		showArmor = true;
 		showInventory = true;
 		showEffects = true;
 		showVitals = true;
 		showSelectedItem = true;
 		hudColor = 0xFFFFFFFF;
+		globalHudColorEnabled = false;
+		globalHudScaleEnabled = false;
 		brightness = 0.9F;
 		deathEffectEnabled = false;
 		deathEffectDuration = 2.5F;
@@ -301,13 +324,16 @@ public final class VisualSettings {
 		killEffectDuration = 1.8F;
 		effectColorMode = "THEME";
 		effectCustomColor = 0xFFFFC900;
-		menuScale = 1.0F;
+		hudGlobalScale = 0.50F;
+		menuScale = 0.50F;
 		menuAccentColor = 0xFFFFC900;
 		menuTransparency = 0.94F;
 		animationIntensity = 1.0F;
-		compactMode = false;
+		menuGlowEnabled = true;
+		cursorGlowColor = 0xFFFFC900;
 		selectedMenuTab = "HUD";
 		waypoints.clear();
+		waypointThroughWallsEnabled = true;
 		autoSwapEnabled = false;
 		autoSwapItemId = "";
 		autoSwapKeyCode = GLFW.GLFW_KEY_G;
@@ -325,13 +351,14 @@ public final class VisualSettings {
 		private float chinaHatHeight = 0.3F;
 		private float chinaHatOpacity = 0.8F;
 		private int chinaHatColor = 0xFFFFC900;
-		private float hudScale = 1.0F;
 		private boolean showArmor = true;
 		private boolean showInventory = true;
 		private boolean showEffects = true;
 		private boolean showVitals = true;
 		private boolean showSelectedItem = true;
 		private int hudColor = 0xFFFFFFFF;
+		private boolean globalHudColorEnabled;
+		private boolean globalHudScaleEnabled;
 		private float brightness = 0.9F;
 		private Map<HudModule, HudElementConfig> hudElements;
 		private boolean deathEffectEnabled;
@@ -350,13 +377,16 @@ public final class VisualSettings {
 		private float killEffectDuration = 1.8F;
 		private String effectColorMode = "THEME";
 		private int effectCustomColor = 0xFFFFC900;
-		private float menuScale = 1.0F;
+		private float hudGlobalScale = 0.50F;
+		private float menuScale = 0.50F;
 		private int menuAccentColor = 0xFFFFC900;
 		private float menuTransparency = 0.94F;
 		private float animationIntensity = 1.0F;
-		private boolean compactMode;
+		private boolean menuGlowEnabled = true;
+		private int cursorGlowColor = 0xFFFFC900;
 		private String selectedMenuTab = "HUD";
 		private List<Waypoint> waypoints = new ArrayList<>();
+		private boolean waypointThroughWallsEnabled = true;
 		private boolean autoSwapEnabled;
 		private String autoSwapItemId = "";
 		private int autoSwapKeyCode = GLFW.GLFW_KEY_G;

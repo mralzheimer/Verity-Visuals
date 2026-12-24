@@ -40,6 +40,8 @@ public final class VerityVisualsScreen extends Screen {
 	private final Map<String, Float> hoverValues = new HashMap<>();
 	private final Map<String, Float> toggleValues = new HashMap<>();
 	private final Map<String, Float> sliderValues = new HashMap<>();
+	private final Map<String, Bounds> controlBounds = new HashMap<>();
+	private final Map<String, SliderBounds> sliderBounds = new HashMap<>();
 	private final long openedAt = System.nanoTime();
 	private Tab selectedTab = Tab.HUD;
 	private HudModule selectedHud = HudModule.INVENTORY;
@@ -51,6 +53,9 @@ public final class VerityVisualsScreen extends Screen {
 	private @Nullable String notificationKey;
 	private @Nullable String autoSwapValidationError;
 	private long notificationAt;
+	private float cursorGlowX = Float.NaN;
+	private float cursorGlowY = Float.NaN;
+	private long cursorGlowUpdatedAt;
 	private int selectedWaypoint = -1;
 	private int waypointPage;
 	private @NonNull String waypointName = "";
@@ -133,6 +138,8 @@ public final class VerityVisualsScreen extends Screen {
 
 	@Override
 	public void render(@NonNull GuiGraphics graphics, int mouseX, int mouseY, float delta) {
+		controlBounds.clear();
+		sliderBounds.clear();
 		float animation = animationProgress();
 		if (closingAt != 0L && animation <= 0.0F) {
 			Minecraft.getInstance().setScreen(null);
@@ -142,6 +149,9 @@ public final class VerityVisualsScreen extends Screen {
 		Layout layout = getLayout(animation);
 		int backdropAlpha = Math.round(0x88 * animation);
 		graphics.fill(0, 0, width, height, backdropAlpha << 24 | 0x0008090B);
+		if (VisualSettings.menuGlowEnabled) {
+			drawCursorGlow(graphics, mouseX, mouseY);
+		}
 		float panelX = layout.offsetX;
 		float panelY = layout.offsetY;
 		float panelMouseX = layout.toPanelX(mouseX);
@@ -184,15 +194,15 @@ public final class VerityVisualsScreen extends Screen {
 		}
 		graphics.pose().popMatrix();
 
-		graphics.fill(16, PANEL_HEIGHT - 32, PANEL_WIDTH - 16, PANEL_HEIGHT - 31, 0xFF34363A);
+		graphics.fill(16, PANEL_HEIGHT - 20, PANEL_WIDTH - 16, PANEL_HEIGHT - 19, 0xFF34363A);
 		graphics.drawString(font, Component.translatable("verityvisuals.menu.close_hint"),
-				18, PANEL_HEIGHT - 22, MUTED, false);
+				18, PANEL_HEIGHT - 10, MUTED, false);
 		String notification = notificationKey;
 		if (notification != null && System.nanoTime() - notificationAt < 1_800_000_000L) {
 			Component message = Component.translatable(notification);
 			graphics.drawString(font, message,
 					PANEL_WIDTH - font.width(message) - 20,
-					PANEL_HEIGHT - 22, accent, false);
+					PANEL_HEIGHT - 10, accent, false);
 		}
 		if (resetConfirmation) {
 			drawResetConfirmation(graphics, panelMouseX, panelMouseY);
@@ -205,10 +215,45 @@ public final class VerityVisualsScreen extends Screen {
 		}
 	}
 
+	private void drawCursorGlow(GuiGraphics graphics, int mouseX, int mouseY) {
+		long now = System.nanoTime();
+		float deltaSeconds = cursorGlowUpdatedAt == 0L
+				? 0.0F
+				: Math.min(0.1F, (now - cursorGlowUpdatedAt) / 1_000_000_000.0F);
+		cursorGlowUpdatedAt = now;
+		if (Float.isNaN(cursorGlowX) || Float.isNaN(cursorGlowY)) {
+			cursorGlowX = mouseX;
+			cursorGlowY = mouseY;
+		} else {
+			float interpolation = 1.0F - (float) Math.exp(-12.0F * deltaSeconds);
+			cursorGlowX += (mouseX - cursorGlowX) * interpolation;
+			cursorGlowY += (mouseY - cursorGlowY) * interpolation;
+		}
+
+		float radius = 92.0F;
+		int slices = 48;
+		float sliceHeight = radius * 2.0F / slices;
+		int color = VisualSettings.cursorGlowColor & 0x00FFFFFF;
+		for (int index = 0; index < slices; index++) {
+			float normalizedY = -1.0F + (index + 0.5F) * 2.0F / slices;
+			float radial = Math.max(0.0F, 1.0F - normalizedY * normalizedY);
+			float halfWidth = radius * (float) Math.sqrt(radial);
+			int alpha = Math.round(18.0F * radial * radial);
+			if (alpha == 0) {
+				continue;
+			}
+			int top = Math.round(cursorGlowY - radius + index * sliceHeight);
+			int bottom = Math.round(cursorGlowY - radius + (index + 1) * sliceHeight);
+			graphics.fill(Math.round(cursorGlowX - halfWidth), top,
+					Math.round(cursorGlowX + halfWidth), bottom, alpha << 24 | color);
+		}
+	}
+
 	private void drawTabs(GuiGraphics graphics, float mouseX, float mouseY) {
 		for (int index = 0; index < TABS.length; index++) {
 			Tab tab = TABS[index];
 			int x = tabX(index);
+			controlBounds.put("tab." + tab.name(), new Bounds(x, 43, 98, 25));
 			boolean selected = tab == selectedTab;
 			float hover = animate(hoverValues, "tab." + tab.name(),
 					inside(mouseX, mouseY, x, 43, 98, 25) ? 1.0F : 0.0F);
@@ -247,49 +292,61 @@ public final class VerityVisualsScreen extends Screen {
 		}
 
 		HudElementConfig config = VisualSettings.hudElement(selectedHud);
-		graphics.fill(248, 80, 622, 380, 0x77202023);
+		graphics.fill(248, 80, 622, 398, 0x77202023);
+		graphics.drawString(font,
+				Component.translatable("verityvisuals.hud.general_title"),
+				262, 90, MUTED, false);
+		drawMiniToggle(graphics, "hud.global_scale", 262, 104,
+				Component.translatable("verityvisuals.setting.hud_global_scale_enable"),
+				VisualSettings.globalHudScaleEnabled, mouseX, mouseY);
+		drawSlider(graphics, "hudGlobalScale", 262, 128, 270,
+				VisualSettings.hudGlobalScale, 0.40F, 1.00F,
+				Component.translatable("verityvisuals.setting.hud_global_scale"));
+		drawMiniToggle(graphics, "hud.global_color", 262, 168,
+				Component.translatable("verityvisuals.setting.hud_global_color_enable"),
+				VisualSettings.globalHudColorEnabled, mouseX, mouseY);
+		drawColorButton(graphics, "hudColorAll", 262, 190, 270, 24,
+				Component.translatable("verityvisuals.settings.hud_color_all"),
+				VisualSettings.hudColor, mouseX, mouseY);
+		graphics.fill(262, 220, 608, 221, 0xFF34363A);
 		graphics.drawString(font,
 				Component.translatable("verityvisuals.hud.module." + selectedHud.id()),
-				262, 90, TEXT, false);
-		graphics.drawString(font, Component.translatable("verityvisuals.hud_editor.drag"),
-				262, 108, MUTED, false);
-		drawSlider(graphics, "hudScale", 262, 124, 160,
-				VisualSettings.hudScale, 0.5F, 2.0F,
-				Component.translatable("verityvisuals.setting.hud_scale"));
-		drawSlider(graphics, "elementScale", 262, 164, 270,
-				config.scale, 0.5F, 2.0F,
+				262, 226, TEXT, false);
+		drawSlider(graphics, "elementScale", 262, 238, 270,
+				config.scale, 0.40F, 1.00F,
 				Component.translatable("verityvisuals.setting.element_scale"));
+		int actionY = selectedHud == HudModule.INVENTORY ? 370 : 294;
+		if (selectedHud == HudModule.INVENTORY) {
+			graphics.drawString(font, Component.translatable("verityvisuals.menu.inventory_components"),
+					262, 274, MUTED, false);
+			drawMiniToggle(graphics, "legacy.armor", 262, 290,
+					Component.translatable("verityvisuals.setting.hud_armor"), VisualSettings.showArmor,
+					mouseX, mouseY);
+			drawMiniToggle(graphics, "legacy.hotbar", 440, 290,
+					Component.translatable("verityvisuals.setting.hud_hotbar"), VisualSettings.showInventory,
+					mouseX, mouseY);
+			drawMiniToggle(graphics, "legacy.effects", 262, 310,
+					Component.translatable("verityvisuals.setting.hud_effects"), VisualSettings.showEffects,
+					mouseX, mouseY);
+			drawMiniToggle(graphics, "legacy.vitals", 440, 310,
+					Component.translatable("verityvisuals.setting.hud_vitals"), VisualSettings.showVitals,
+					mouseX, mouseY);
+			drawMiniToggle(graphics, "legacy.selected", 262, 330,
+					Component.translatable("verityvisuals.setting.hud_selected_item"),
+					VisualSettings.showSelectedItem, mouseX, mouseY);
+		}
 		graphics.drawString(font, Component.translatable("verityvisuals.setting.hud_color"),
-				262, 201, MUTED, false);
-		drawColorButton(graphics, "hudColor", 262, 217, 138, 24,
-				Component.translatable("verityvisuals.setting.change_color"),
-				VisualSettings.hudElement(selectedHud).color, mouseX, mouseY);
+				262, actionY - 16, MUTED, false);
 		graphics.drawString(font, Component.translatable("verityvisuals.hud.position",
 				config.x < 0 ? Component.translatable("verityvisuals.hud.anchor.auto")
 						: Component.literal(Objects.requireNonNull(Integer.toString(config.x))),
 				config.y),
-				262, 251, MUTED, false);
-		drawButton(graphics, "editHud", 262, 276, 230, 28,
+				412, actionY - 16, MUTED, false);
+		drawColorButton(graphics, "hudColor", 262, actionY, 138, 24,
+				Component.translatable("verityvisuals.setting.change_color"),
+				VisualSettings.hudElement(selectedHud).color, mouseX, mouseY);
+		drawButton(graphics, "editHud", 412, actionY, 196, 24,
 				Component.translatable("verityvisuals.hud_editor.open"), mouseX, mouseY);
-		if (selectedHud == HudModule.INVENTORY) {
-			graphics.drawString(font, Component.translatable("verityvisuals.menu.inventory_components"),
-					262, 311, MUTED, false);
-			drawMiniToggle(graphics, "legacy.armor", 262, 331,
-					Component.translatable("verityvisuals.setting.hud_armor"), VisualSettings.showArmor,
-					mouseX, mouseY);
-			drawMiniToggle(graphics, "legacy.hotbar", 430, 331,
-					Component.translatable("verityvisuals.setting.hud_hotbar"), VisualSettings.showInventory,
-					mouseX, mouseY);
-			drawMiniToggle(graphics, "legacy.effects", 262, 350,
-					Component.translatable("verityvisuals.setting.hud_effects"), VisualSettings.showEffects,
-					mouseX, mouseY);
-			drawMiniToggle(graphics, "legacy.vitals", 430, 350,
-					Component.translatable("verityvisuals.setting.hud_vitals"), VisualSettings.showVitals,
-					mouseX, mouseY);
-			drawMiniToggle(graphics, "legacy.selected", 262, 369,
-					Component.translatable("verityvisuals.setting.hud_selected_item"),
-					VisualSettings.showSelectedItem, mouseX, mouseY);
-		}
 	}
 
 	private void drawVisualsTab(GuiGraphics graphics, float mouseX, float mouseY) {
@@ -445,10 +502,14 @@ public final class VerityVisualsScreen extends Screen {
 						? VisualSettings.waypoints.get(selectedWaypoint).color
 						: 0xFFFFC900,
 				mouseX, mouseY);
+		drawMiniToggle(graphics, "waypoint.through_walls", 318, 312,
+				Component.translatable("verityvisuals.waypoint.through_walls"),
+				VisualSettings.waypointThroughWallsEnabled, mouseX, mouseY);
 	}
 
 	private void drawTextField(GuiGraphics graphics, String id, int x, int y, int width, int height,
 			float mouseX, float mouseY) {
+		controlBounds.put(id, new Bounds(x, y, width, height));
 		EditBox input = textInput(id);
 		if (input == null) {
 			return;
@@ -493,10 +554,8 @@ public final class VerityVisualsScreen extends Screen {
 	}
 
 	private void drawSettingsTab(GuiGraphics graphics, float mouseX, float mouseY) {
-		float maximumScale = maximumMenuScale();
-		float minimumScale = minimumMenuScale();
 		drawSlider(graphics, "menuScale", 30, 102, 270,
-				effectiveMenuScale(), minimumScale, maximumScale,
+				VisualSettings.menuScale, 0.40F, 0.55F,
 				Component.translatable("verityvisuals.settings.menu_scale"));
 		drawColorButton(graphics, "menuAccent", 326, 110, 220, 25,
 				Component.translatable("verityvisuals.settings.accent"),
@@ -504,16 +563,19 @@ public final class VerityVisualsScreen extends Screen {
 		drawSlider(graphics, "menuTransparency", 30, 164, 270,
 				VisualSettings.menuTransparency, 0.45F, 1.0F,
 				Component.translatable("verityvisuals.settings.transparency"));
-		drawSlider(graphics, "animationIntensity", 326, 164, 270,
+		drawSlider(graphics, "animationIntensity", 326, 218, 270,
 				VisualSettings.animationIntensity, 0.0F, 1.5F,
 				Component.translatable("verityvisuals.settings.animation"));
-		drawMiniToggle(graphics, "setting.compact", 30, 224,
-				Component.translatable("verityvisuals.settings.compact"), VisualSettings.compactMode,
+		drawMiniToggle(graphics, "setting.menu_glow", 30, 224,
+				Component.translatable("verityvisuals.settings.menu_glow"), VisualSettings.menuGlowEnabled,
 				mouseX, mouseY);
-		drawButton(graphics, "reset", 30, 284, 220, 30,
+		drawColorButton(graphics, "cursorGlowColor", 30, 258, 220, 25,
+				Component.translatable("verityvisuals.settings.cursor_glow"),
+				VisualSettings.cursorGlowColor, mouseX, mouseY);
+		drawButton(graphics, "reset", 30, 302, 220, 30,
 				Component.translatable("verityvisuals.settings.reset"), mouseX, mouseY);
 		graphics.drawString(font, Component.translatable("verityvisuals.settings.reset_hint"),
-				30, 326, MUTED, false);
+				30, 344, MUTED, false);
 	}
 
 	private void drawSection(GuiGraphics graphics, int x, int y, @NonNull String translationKey) {
@@ -523,6 +585,7 @@ public final class VerityVisualsScreen extends Screen {
 
 	private void drawToggle(GuiGraphics graphics, @NonNull String id, int x, int y, boolean enabled,
 			float mouseX, float mouseY) {
+		controlBounds.put(id, new Bounds(x - 6, y - 4, 46, 22));
 		float progress = animate(toggleValues, id, enabled ? 1.0F : 0.0F);
 		float hover = animate(hoverValues, "toggle." + id,
 				insideToggle(mouseX, mouseY, x, y) ? 1.0F : 0.0F);
@@ -537,10 +600,12 @@ public final class VerityVisualsScreen extends Screen {
 			@NonNull Component label, boolean enabled, float mouseX, float mouseY) {
 		graphics.drawString(font, fitText(label, 128), x, y + 4, enabled ? TEXT : MUTED, false);
 		drawToggle(graphics, id, x + 134, y + 2, enabled, mouseX, mouseY);
+		controlBounds.put(id, new Bounds(x - 4, y - 2, 176, 18));
 	}
 
 	private void drawSlider(GuiGraphics graphics, @NonNull String id, int x, int y, int sliderWidth,
 			float value, float minimum, float maximum, @NonNull Component label) {
+		sliderBounds.put(id, new SliderBounds(x - 4, y + 14, sliderWidth + 8));
 		graphics.drawString(font, label, x, y, MUTED, false);
 		float range = maximum - minimum;
 		float fraction = range <= 0.0F ? 0.0F
@@ -558,6 +623,7 @@ public final class VerityVisualsScreen extends Screen {
 
 	private void drawButton(GuiGraphics graphics, @NonNull String id, int x, int y, int buttonWidth,
 			int buttonHeight, @NonNull Component label, float mouseX, float mouseY) {
+		controlBounds.put(id, new Bounds(x - 4, y - 4, buttonWidth + 8, buttonHeight + 8));
 		float hover = animate(hoverValues, "button." + id,
 				inside(mouseX, mouseY, x, y, buttonWidth, buttonHeight) ? 1.0F : 0.0F);
 		graphics.fill(x, y, x + buttonWidth, y + buttonHeight,
@@ -569,6 +635,7 @@ public final class VerityVisualsScreen extends Screen {
 
 	private void drawColorButton(GuiGraphics graphics, @NonNull String id, int x, int y, int buttonWidth,
 			int buttonHeight, @NonNull Component label, int color, float mouseX, float mouseY) {
+		controlBounds.put(id, new Bounds(x - 4, y - 4, buttonWidth + 8, buttonHeight + 8));
 		float hover = animate(hoverValues, "button." + id,
 				inside(mouseX, mouseY, x, y, buttonWidth, buttonHeight) ? 1.0F : 0.0F);
 		graphics.fill(x, y, x + buttonWidth, y + buttonHeight,
@@ -710,65 +777,39 @@ public final class VerityVisualsScreen extends Screen {
 	}
 
 	private boolean beginSliderDrag(float mouseX, float mouseY) {
-		if (selectedTab == Tab.HUD && inside(mouseX, mouseY, 262, 143, 160, 12)) {
-			draggingSlider = "hudScale";
-		} else if (selectedTab == Tab.HUD && inside(mouseX, mouseY, 262, 183, 270, 12)) {
-			draggingSlider = "elementScale";
-		} else if (selectedTab == Tab.VISUALS && inside(mouseX, mouseY, 30, 136, 270, 12)) {
-			draggingSlider = "outlineThickness";
-		} else if (selectedTab == Tab.VISUALS && inside(mouseX, mouseY, 30, 230, 270, 12)) {
-			draggingSlider = "hatSize";
-		} else if (selectedTab == Tab.VISUALS && inside(mouseX, mouseY, 326, 230, 270, 12)) {
-			draggingSlider = "hatHeight";
-		} else if (selectedTab == Tab.VISUALS && inside(mouseX, mouseY, 30, 286, 270, 12)) {
-			draggingSlider = "hatOpacity";
-		} else if (selectedTab == Tab.VISUALS && inside(mouseX, mouseY, 326, 378, 270, 12)) {
-			draggingSlider = "brightness";
-		} else if (selectedTab == Tab.EFFECTS && inside(mouseX, mouseY, 32, 130, 280, 12)) {
-			draggingSlider = "hitDuration";
-		} else if (selectedTab == Tab.EFFECTS && inside(mouseX, mouseY, 344, 130, 280, 12)) {
-			draggingSlider = "hitParticleCount";
-		} else if (selectedTab == Tab.EFFECTS && inside(mouseX, mouseY, 32, 174, 280, 12)) {
-			draggingSlider = "hitParticleSize";
-		} else if (selectedTab == Tab.EFFECTS && inside(mouseX, mouseY, 344, 248, 280, 12)) {
-			draggingSlider = "killDuration";
-		} else if (selectedTab == Tab.EFFECTS && inside(mouseX, mouseY, 32, 296, 280, 12)) {
-			draggingSlider = "effectCount";
-		} else if (selectedTab == Tab.EFFECTS && inside(mouseX, mouseY, 344, 296, 280, 12)) {
-			draggingSlider = "effectSize";
-		} else if (selectedTab == Tab.SETTINGS && inside(mouseX, mouseY, 30, 120, 270, 12)) {
-			draggingSlider = "menuScale";
-		} else if (selectedTab == Tab.SETTINGS && inside(mouseX, mouseY, 30, 182, 270, 12)) {
-			draggingSlider = "menuTransparency";
-		} else if (selectedTab == Tab.SETTINGS && inside(mouseX, mouseY, 326, 182, 270, 12)) {
-			draggingSlider = "animationIntensity";
-		} else {
-			return false;
+		for (Map.Entry<String, SliderBounds> entry : sliderBounds.entrySet()) {
+			if (entry.getValue().contains(mouseX, mouseY)) {
+				draggingSlider = entry.getKey();
+				applySlider(mouseX);
+				return true;
+			}
 		}
-		applySlider(mouseX);
-		return true;
+		return false;
 	}
 
 	private void applySlider(float mouseX) {
-		int x = sliderStart(draggingSlider);
-		int width = sliderWidth(draggingSlider);
+		SliderBounds bounds = draggingSlider == null ? null : sliderBounds.get(draggingSlider);
+		if (bounds == null) {
+			return;
+		}
+		int x = bounds.x();
+		int width = bounds.width();
 		float fraction = Math.max(0.0F, Math.min(1.0F, (mouseX - x) / width));
 		switch (draggingSlider) {
-			case "hudScale" -> VisualSettings.hudScale = lerp(0.5F, 2.0F, fraction);
-			case "elementScale" -> VisualSettings.hudElement(selectedHud).scale = lerp(0.5F, 2.0F, fraction);
+			case "hudGlobalScale" -> VisualSettings.hudGlobalScale = lerp(0.40F, 1.00F, fraction);
+			case "elementScale" -> VisualSettings.hudElement(selectedHud).scale = lerp(0.40F, 1.00F, fraction);
 			case "outlineThickness" -> VisualSettings.outlineThickness = lerp(1.0F, 6.0F, fraction);
 			case "hatSize" -> VisualSettings.chinaHatSize = lerp(0.4F, 1.3F, fraction);
 			case "hatHeight" -> VisualSettings.chinaHatHeight = lerp(0.25F, 1.0F, fraction);
 			case "hatOpacity" -> VisualSettings.chinaHatOpacity = lerp(0.1F, 1.0F, fraction);
 			case "brightness" -> VisualSettings.brightness = lerp(0.6F, 1.0F, fraction);
 			case "hitDuration" -> VisualSettings.hitEffectDuration = lerp(0.1F, 2.0F, fraction);
-			case "hitParticleCount" -> VisualSettings.hitEffectParticleCount =
-					Math.round(lerp(6.0F, 80.0F, fraction));
+			case "hitParticleCount" -> VisualSettings.hitEffectParticleCount = Math.round(lerp(6.0F, 80.0F, fraction));
 			case "hitParticleSize" -> VisualSettings.hitEffectParticleSize = lerp(0.2F, 2.0F, fraction);
 			case "effectCount" -> VisualSettings.effectParticleCount = Math.round(lerp(6.0F, 80.0F, fraction));
 			case "effectSize" -> VisualSettings.effectParticleSize = lerp(0.2F, 2.0F, fraction);
 			case "killDuration" -> VisualSettings.killEffectDuration = lerp(0.5F, 5.0F, fraction);
-			case "menuScale" -> VisualSettings.menuScale = lerp(minimumMenuScale(), maximumMenuScale(), fraction);
+			case "menuScale" -> VisualSettings.menuScale = lerp(0.40F, 0.55F, fraction);
 			case "menuTransparency" -> VisualSettings.menuTransparency = lerp(0.45F, 1.0F, fraction);
 			case "animationIntensity" -> VisualSettings.animationIntensity = lerp(0.0F, 1.5F, fraction);
 			default -> {
@@ -776,36 +817,83 @@ public final class VerityVisualsScreen extends Screen {
 		}
 	}
 
-	private int sliderStart(String id) {
-		return switch (id) {
-			case "hudScale", "elementScale", "hatSize", "hatOpacity", "outlineThickness", "brightness",
-					"hitDuration", "hitParticleSize", "effectSize", "menuScale", "menuTransparency",
-					"killDuration" -> {
-				if (id.equals("hudScale") || id.equals("elementScale"))
-					yield 262;
-				if (id.equals("hatSize") || id.equals("hatOpacity") || id.equals("outlineThickness"))
-					yield 30;
-				if (id.equals("brightness"))
-					yield 326;
-				if (id.equals("hitDuration") || id.equals("hitParticleSize"))
-					yield 32;
-				if (id.equals("killDuration") || id.equals("effectSize"))
-					yield 344;
-				yield 30;
+	private @Nullable String controlIdAt(float mouseX, float mouseY) {
+		for (Map.Entry<String, Bounds> entry : controlBounds.entrySet()) {
+			if (entry.getValue().contains(mouseX, mouseY)) {
+				return entry.getKey();
 			}
-			case "hitParticleCount", "effectCount" -> id.equals("hitParticleCount") ? 344 : 32;
-			case "hatHeight", "hitIntensity", "animationIntensity" ->
-				id.equals("hatHeight") || id.equals("animationIntensity") ? 326 : 344;
-			default -> 0;
-		};
+		}
+		return null;
 	}
 
-	private int sliderWidth(String id) {
-		return id.equals("hudScale") ? 160
-				: id.equals("hitIntensity") || id.equals("animationIntensity") || id.equals("hatHeight") ? 270
-						: id.equals("hitDuration") || id.equals("hitParticleCount")
-								|| id.equals("hitParticleSize") || id.equals("effectCount")
-								|| id.equals("effectSize") || id.equals("killDuration") ? 280 : 270;
+	private boolean handleControlClick(@NonNull String id) {
+		switch (id) {
+			case "hud.global_scale" -> VisualSettings.globalHudScaleEnabled =
+					!VisualSettings.globalHudScaleEnabled;
+			case "hud.global_color" -> VisualSettings.globalHudColorEnabled =
+					!VisualSettings.globalHudColorEnabled;
+			case "hudColorAll" -> {
+				VisualSettings.hudColor = nextColor(VisualSettings.hudColor);
+				for (HudModule module : HudModule.values()) {
+					VisualSettings.hudElement(module).color = VisualSettings.hudColor;
+				}
+			}
+			case "hudColor" -> VisualSettings.hudElement(selectedHud).color =
+					nextColor(VisualSettings.hudElement(selectedHud).color);
+			case "editHud" -> {
+				Minecraft.getInstance().setScreen(new HudEditorScreen());
+				return true;
+			}
+			case "legacy.armor" -> VisualSettings.showArmor = !VisualSettings.showArmor;
+			case "legacy.hotbar" -> VisualSettings.showInventory = !VisualSettings.showInventory;
+			case "legacy.effects" -> VisualSettings.showEffects = !VisualSettings.showEffects;
+			case "legacy.vitals" -> VisualSettings.showVitals = !VisualSettings.showVitals;
+			case "legacy.selected" -> VisualSettings.showSelectedItem = !VisualSettings.showSelectedItem;
+			case "outlineColor" -> VisualSettings.outlineColor = nextColor(VisualSettings.outlineColor);
+			case "hatColor" -> VisualSettings.chinaHatColor = nextColor(VisualSettings.chinaHatColor);
+			case "visual.outline" -> VisualSettings.blockOutlineEnabled = !VisualSettings.blockOutlineEnabled;
+			case "visual.hat" -> VisualSettings.chinaHatEnabled = !VisualSettings.chinaHatEnabled;
+			case "visual.brightness" -> VisualSettings.fullbrightEnabled = !VisualSettings.fullbrightEnabled;
+			case "effect.hit" -> VisualSettings.hitEffectEnabled = !VisualSettings.hitEffectEnabled;
+			case "hitColor" -> VisualSettings.hitEffectColor = nextColor(VisualSettings.hitEffectColor);
+			case "effect.kill" -> VisualSettings.killEffectEnabled = !VisualSettings.killEffectEnabled;
+			case "killEffectType" -> VisualSettings.killEffectType = switch (VisualSettings.killEffectType) {
+				case "EXPLOSION" -> "BEAM";
+				case "BEAM" -> "RING";
+				case "RING" -> "SPARKLES";
+				default -> "EXPLOSION";
+			};
+			case "effectColorMode" -> VisualSettings.effectColorMode = switch (VisualSettings.effectColorMode) {
+				case "THEME" -> "WHITE";
+				case "WHITE" -> "CUSTOM";
+				default -> "THEME";
+			};
+			case "effectCustomColor" -> VisualSettings.effectCustomColor =
+					nextColor(VisualSettings.effectCustomColor);
+			case "menuAccent" -> VisualSettings.menuAccentColor =
+					nextColor(VisualSettings.menuAccentColor);
+			case "cursorGlowColor" -> VisualSettings.cursorGlowColor =
+					nextColor(VisualSettings.cursorGlowColor);
+			case "setting.menu_glow" -> VisualSettings.menuGlowEnabled =
+					!VisualSettings.menuGlowEnabled;
+			case "reset" -> resetConfirmation = true;
+			case "waypoint.through_walls" -> VisualSettings.waypointThroughWallsEnabled =
+					!VisualSettings.waypointThroughWallsEnabled;
+			case "autoswap.enabled" -> VisualSettings.autoSwapEnabled = !VisualSettings.autoSwapEnabled;
+			default -> {
+				if (id.startsWith("hud.")) {
+					String moduleName = id.substring("hud.".length());
+					for (HudModule module : HudModule.visibleModules()) {
+						if (module.name().equals(moduleName)) {
+							toggleHud(module);
+							return true;
+						}
+					}
+				}
+				return false;
+			}
+		}
+		return true;
 	}
 
 	private boolean handleClick(float mouseX, float mouseY) {
@@ -827,18 +915,16 @@ public final class VerityVisualsScreen extends Screen {
 			return true;
 		}
 
+		String controlId = controlIdAt(mouseX, mouseY);
+		if (controlId != null && handleControlClick(controlId)) {
+			VisualSettings.save();
+			notify("verityvisuals.notification.saved");
+			return true;
+		}
+
 		switch (selectedTab) {
 			case HUD -> {
-				if (inside(mouseX, mouseY, 262, 217, 138, 24)) {
-					VisualSettings.hudElement(selectedHud).color = nextColor(
-							VisualSettings.hudElement(selectedHud).color);
-				} else if (inside(mouseX, mouseY, 262, 276, 230, 28)) {
-					Minecraft.getInstance().setScreen(new HudEditorScreen());
-					return true;
-				} else if (selectedHud == HudModule.INVENTORY && handleLegacyHudClick(mouseX, mouseY)) {
-					// Legacy component toggles are handled without changing their saved setting
-					// model.
-				} else if (inside(mouseX, mouseY, 18, 93,
+				if (inside(mouseX, mouseY, 18, 93,
 						214, HudModule.visibleModules().size() * 24)) {
 					int index = ((int) mouseY - 93) / 24;
 					if (index >= 0 && index < HudModule.visibleModules().size()) {
@@ -899,8 +985,10 @@ public final class VerityVisualsScreen extends Screen {
 				if (inside(mouseX, mouseY, 326, 110, 220, 25)) {
 					VisualSettings.menuAccentColor = nextColor(VisualSettings.menuAccentColor);
 				} else if (insideToggle(mouseX, mouseY, 164, 226)) {
-					VisualSettings.compactMode = !VisualSettings.compactMode;
-				} else if (inside(mouseX, mouseY, 30, 284, 220, 30)) {
+					VisualSettings.menuGlowEnabled = !VisualSettings.menuGlowEnabled;
+				} else if (inside(mouseX, mouseY, 30, 258, 220, 25)) {
+					VisualSettings.cursorGlowColor = nextColor(VisualSettings.cursorGlowColor);
+				} else if (inside(mouseX, mouseY, 30, 302, 220, 30)) {
 					resetConfirmation = true;
 					return true;
 				} else {
@@ -908,7 +996,9 @@ public final class VerityVisualsScreen extends Screen {
 				}
 			}
 			case WAYPOINTS -> {
-				if (inside(mouseX, mouseY, 318, 192, 130, 28)) {
+				if (insideToggle(mouseX, mouseY, 452, 314)) {
+					VisualSettings.waypointThroughWallsEnabled = !VisualSettings.waypointThroughWallsEnabled;
+				} else if (inside(mouseX, mouseY, 318, 192, 130, 28)) {
 					selectedWaypoint = -1;
 					waypointName = "";
 					waypointX = "";
@@ -1002,23 +1092,6 @@ public final class VerityVisualsScreen extends Screen {
 		return true;
 	}
 
-	private boolean handleLegacyHudClick(float mouseX, float mouseY) {
-		if (insideToggle(mouseX, mouseY, 396, 333)) {
-			VisualSettings.showArmor = !VisualSettings.showArmor;
-		} else if (insideToggle(mouseX, mouseY, 564, 333)) {
-			VisualSettings.showInventory = !VisualSettings.showInventory;
-		} else if (insideToggle(mouseX, mouseY, 396, 352)) {
-			VisualSettings.showEffects = !VisualSettings.showEffects;
-		} else if (insideToggle(mouseX, mouseY, 564, 352)) {
-			VisualSettings.showVitals = !VisualSettings.showVitals;
-		} else if (insideToggle(mouseX, mouseY, 396, 371)) {
-			VisualSettings.showSelectedItem = !VisualSettings.showSelectedItem;
-		} else {
-			return false;
-		}
-		return true;
-	}
-
 	private Component tooltipAt(float mouseX, float mouseY) {
 		if (selectedTab == Tab.HUD && inside(mouseX, mouseY, 18, 93,
 				214, HudModule.visibleModules().size() * 24)) {
@@ -1028,10 +1101,10 @@ public final class VerityVisualsScreen extends Screen {
 						+ HudModule.visibleModules().get(index).id() + ".description");
 			}
 		}
-		if (selectedTab == Tab.HUD && inside(mouseX, mouseY, 262, 143, 160, 12)) {
-			return Component.translatable("verityvisuals.setting.hud_scale.tooltip");
+		if (selectedTab == Tab.HUD && inside(mouseX, mouseY, 262, 146, 270, 12)) {
+			return Component.translatable("verityvisuals.setting.hud_global_scale.tooltip");
 		}
-		if (selectedTab == Tab.HUD && inside(mouseX, mouseY, 262, 183, 270, 12)) {
+		if (selectedTab == Tab.HUD && inside(mouseX, mouseY, 262, 256, 270, 12)) {
 			return Component.translatable("verityvisuals.setting.element_scale.tooltip");
 		}
 		if (selectedTab == Tab.VISUALS) {
@@ -1081,7 +1154,7 @@ public final class VerityVisualsScreen extends Screen {
 			if (inside(mouseX, mouseY, 30, 182, 270, 12)) {
 				return Component.translatable("verityvisuals.settings.transparency.tooltip");
 			}
-			if (inside(mouseX, mouseY, 326, 182, 270, 12)) {
+			if (inside(mouseX, mouseY, 326, 236, 270, 12)) {
 				return Component.translatable("verityvisuals.settings.animation.tooltip");
 			}
 		}
@@ -1185,10 +1258,8 @@ public final class VerityVisualsScreen extends Screen {
 	}
 
 	private Layout getLayout(float animation) {
-		float desiredScale = effectiveMenuScale() * (VisualSettings.compactMode ? 0.9F : 1.0F);
+		float desiredScale = effectiveMenuScale();
 		float scale = Math.min(fitScale(), desiredScale);
-		float openingScale = 1.0F - 0.035F * VisualSettings.animationIntensity * (1.0F - animation);
-		scale *= Math.max(0.8F, openingScale);
 		return new Layout(scale, (width - PANEL_WIDTH * scale) / 2.0F,
 				(height - PANEL_HEIGHT * scale) / 2.0F);
 	}
@@ -1201,18 +1272,9 @@ public final class VerityVisualsScreen extends Screen {
 		return Math.min(widthScale, heightScale);
 	}
 
-	private float maximumMenuScale() {
-		float compactFactor = VisualSettings.compactMode ? 0.9F : 1.0F;
-		return Math.max(0.001F, Math.min(1.25F, fitScale() / compactFactor));
-	}
-
-	private float minimumMenuScale() {
-		return Math.min(0.75F, maximumMenuScale() * 0.75F);
-	}
-
 	private float effectiveMenuScale() {
-		return Math.max(minimumMenuScale(),
-				Math.min(maximumMenuScale(), VisualSettings.menuScale));
+		float clamped = Math.max(0.40F, Math.min(0.55F, VisualSettings.menuScale));
+		return Math.min(clamped, fitScale());
 	}
 
 	private float animate(Map<String, Float> values, String key, float target) {
@@ -1433,13 +1495,25 @@ public final class VerityVisualsScreen extends Screen {
 		return false;
 	}
 
+	private record Bounds(int x, int y, int width, int height) {
+		private boolean contains(float mouseX, float mouseY) {
+			return inside(mouseX, mouseY, x, y, width, height);
+		}
+	}
+
+	private record SliderBounds(int x, int y, int width) {
+		private boolean contains(float mouseX, float mouseY) {
+			return inside(mouseX, mouseY, x, y, width, 18);
+		}
+	}
+
 	private enum Tab {
 		HUD("verityvisuals.tab.hud"),
 		VISUALS("verityvisuals.tab.visuals"),
 		EFFECTS("verityvisuals.tab.effects"),
 		WAYPOINTS("verityvisuals.tab.waypoints"),
 		AUTO_SWAP("verityvisuals.tab.auto_swap"),
-		SETTINGS("verityvisuals.tab.settings");
+		SETTINGS("verityvisuals.tab.general");
 
 		private final @NonNull String translationKey;
 

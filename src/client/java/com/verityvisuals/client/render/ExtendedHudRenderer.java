@@ -18,7 +18,6 @@ import java.util.Objects;
 
 public final class ExtendedHudRenderer {
 	private static final int PANEL = 0xB0101115;
-	private static final int MUTED = 0xFFB4B7BD;
 
 	private ExtendedHudRenderer() {
 	}
@@ -46,7 +45,7 @@ public final class ExtendedHudRenderer {
 			}
 			List<@NonNull String> lines = getLines(module, minecraft, player);
 			if (!lines.isEmpty()) {
-				Rect bounds = drawLines(graphics, minecraft, config, lines, occupied);
+				Rect bounds = drawLines(graphics, minecraft, module, config, lines, occupied);
 				occupied.add(bounds);
 			}
 		}
@@ -89,8 +88,9 @@ public final class ExtendedHudRenderer {
 	}
 
 	private static Rect drawLines(GuiGraphics graphics, Minecraft minecraft,
-								  HudElementConfig config, List<@NonNull String> lines, List<Rect> occupied) {
-		float scale = config.scale * VisualSettings.hudScale;
+								  HudModule module, HudElementConfig config,
+								  List<@NonNull String> lines, List<Rect> occupied) {
+		float scale = VisualSettings.effectiveHudScale(module);
 		int width = 90;
 		for (String line : lines) {
 			width = Math.max(width, minecraft.font.width(line) + 14);
@@ -101,6 +101,7 @@ public final class ExtendedHudRenderer {
 		float maxScale = Math.min(Math.max(0.01F, (screenWidth - 8.0F) / width),
 				Math.max(0.01F, (screenHeight - 8.0F) / height));
 		scale = Math.max(0.01F, Math.min(scale, maxScale));
+		scale = Mth.clamp(scale, 0.40F, 1.00F);
 		int drawWidth = Math.round(width * scale);
 		int drawHeight = Math.round(height * scale);
 		int x = config.x < 0 ? screenWidth - drawWidth - 8 : config.x;
@@ -125,10 +126,11 @@ public final class ExtendedHudRenderer {
 		graphics.pose().translate(x, y);
 		graphics.pose().scale(scale, scale);
 		graphics.fill(0, 0, width, height, PANEL);
-		graphics.fill(0, 0, 2, height, VisualSettings.menuAccentColor);
+		int hudColor = VisualSettings.effectiveHudColor(module);
+		graphics.fill(0, 0, 2, height, hudColor);
 		for (int index = 0; index < lines.size(); index++) {
 			graphics.drawString(minecraft.font, lines.get(index), 7, 4 + index * 11,
-					index == 0 ? MUTED : config.color, false);
+					index == 0 ? hudColor : hudColor, false);
 		}
 		graphics.pose().popMatrix();
 		return new Rect(x, y, x + drawWidth, y + drawHeight);

@@ -44,6 +44,7 @@ public class VerityVisualsClient implements ClientModInitializer {
 					ClientEffectsController.renderEffects(context);
 					InventoryHudRenderer.render(context);
 					ExtendedHudRenderer.render(context);
+					WaypointRenderer.renderHud(context);
 				}
 		);
 		openMenuKey = KeyBindingHelper.registerKeyBinding(new KeyMapping(

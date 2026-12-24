@@ -41,7 +41,6 @@ public final class ClientEffectsController {
 		AttackEntityCallback.EVENT.register((player, world, hand, entity, hitResult) -> {
 			Minecraft minecraft = Minecraft.getInstance();
 			if (player == minecraft.player && entity instanceof LivingEntity target) {
-				CLICKS.addLast(System.nanoTime());
 				boolean alreadyPending = PENDING_HITS.stream().anyMatch(hit -> hit.target == target);
 				if (!alreadyPending) {
 					if (PENDING_HITS.size() >= MAX_PENDING_HITS) {
@@ -70,9 +69,7 @@ public final class ClientEffectsController {
 
 	private static void tick(Minecraft minecraft) {
 		long now = System.nanoTime();
-		while (!CLICKS.isEmpty() && now - CLICKS.peekFirst() > 1_000_000_000L) {
-			CLICKS.removeFirst();
-		}
+		pruneClicks(now);
 
 		ClientLevel level = minecraft.level;
 		if (level != trackedLevel) {
@@ -190,17 +187,26 @@ public final class ClientEffectsController {
 		int count = Math.min(24, Math.max(8, VisualSettings.effectParticleCount));
 		switch (VisualSettings.killEffectType) {
 			case "BEAM" -> {
-				int beamCount = Math.max(3, count / 5);
-				double height = easeOut(progress) * 2.8D;
+				int beamCount = Math.max(18, count);
+				double height = easeOut(progress) * 25.0D;
 				for (int i = 0; i < beamCount; i++) {
 					double y = effect.position.y + random.nextDouble() * height;
 					double angle = random.nextDouble() * Math.PI * 2.0D;
-					double radius = 0.06D + random.nextDouble() * 0.12D;
+					double radius = 0.25D + random.nextDouble() * 0.75D;
 					level.addParticle(particle,
 							effect.position.x + Math.cos(angle) * radius,
 							y,
 							effect.position.z + Math.sin(angle) * radius,
-							0.0D, 0.015D + random.nextDouble() * 0.015D, 0.0D);
+							0.0D, 0.08D + random.nextDouble() * 0.12D, 0.0D);
+				}
+				int coreCount = Math.max(6, count / 3);
+				for (int i = 0; i < coreCount; i++) {
+					double y = effect.position.y + random.nextDouble() * height;
+					level.addParticle(particle,
+							effect.position.x + (random.nextDouble() - 0.5D) * 0.20D,
+							y,
+							effect.position.z + (random.nextDouble() - 0.5D) * 0.20D,
+							0.0D, 0.12D + random.nextDouble() * 0.10D, 0.0D);
 				}
 			}
 			case "RING" -> {
@@ -216,32 +222,46 @@ public final class ClientEffectsController {
 				}
 			}
 			case "SPARKLES" -> {
-				int sparkleCount = Math.max(6, count / 2);
+				int sparkleCount = Math.max(4, Math.min(8, count / 3));
 				for (int i = 0; i < sparkleCount; i++) {
 					double angle = random.nextDouble() * Math.PI * 2.0D;
-					double speed = 0.04D + random.nextDouble() * 0.10D;
+					double radius = 0.8D + random.nextDouble() * 3.5D;
 					level.addParticle(particle,
-							effect.position.x + (random.nextDouble() - 0.5D) * 0.45D,
-							effect.position.y + random.nextDouble() * 1.2D,
-							effect.position.z + (random.nextDouble() - 0.5D) * 0.45D,
-							Math.cos(angle) * speed,
-							0.02D + random.nextDouble() * 0.055D,
-							Math.sin(angle) * speed);
+							effect.position.x + Math.cos(angle) * radius,
+							effect.position.y + 0.25D + random.nextDouble() * 2.5D,
+							effect.position.z + Math.sin(angle) * radius,
+							Math.cos(angle) * 0.04D,
+							0.10D + random.nextDouble() * 0.16D,
+							Math.sin(angle) * 0.04D);
 				}
 			}
 			default -> {
-				int burstCount = Math.max(8, count);
-				for (int i = 0; i < burstCount; i++) {
-					double angle = random.nextDouble() * Math.PI * 2.0D;
-					double speed = 0.055D + random.nextDouble() * 0.16D;
-					double dy = (random.nextDouble() - 0.12D) * 0.18D;
+				int rayCount = Math.min(96, Math.max(64, VisualSettings.effectParticleCount * 4));
+				for (int i = 0; i < rayCount; i++) {
+					double yDirection = 1.0D - 2.0D * (i + 0.5D) / rayCount;
+					double radial = Math.sqrt(Math.max(0.0D, 1.0D - yDirection * yDirection));
+					double angle = Math.PI * (3.0D - Math.sqrt(5.0D)) * i
+							+ random.nextDouble() * 0.12D;
+					double speed = 0.35D + random.nextDouble() * 0.55D;
 					level.addParticle(particle,
-							effect.position.x + (random.nextDouble() - 0.5D) * 0.35D,
-							effect.position.y + random.nextDouble() * 1.35D,
-							effect.position.z + (random.nextDouble() - 0.5D) * 0.35D,
-							Math.cos(angle) * speed,
-							dy,
-							Math.sin(angle) * speed);
+							effect.position.x + (random.nextDouble() - 0.5D) * 0.40D,
+							effect.position.y + 0.35D + random.nextDouble() * 0.55D,
+							effect.position.z + (random.nextDouble() - 0.5D) * 0.40D,
+							Math.cos(angle) * radial * speed,
+							yDirection * speed * 0.72D + 0.10D,
+							Math.sin(angle) * radial * speed);
+				}
+				int sparkCount = Math.min(32, Math.max(16, VisualSettings.effectParticleCount));
+				for (int i = 0; i < sparkCount; i++) {
+					double angle = random.nextDouble() * Math.PI * 2.0D;
+					double horizontalSpeed = 0.20D + random.nextDouble() * 0.50D;
+					level.addParticle(particle,
+							effect.position.x + (random.nextDouble() - 0.5D) * 0.55D,
+							effect.position.y + 0.25D + random.nextDouble() * 0.75D,
+							effect.position.z + (random.nextDouble() - 0.5D) * 0.55D,
+							Math.cos(angle) * horizontalSpeed,
+							0.25D + random.nextDouble() * 0.45D,
+							Math.sin(angle) * horizontalSpeed);
 				}
 			}
 		}
@@ -261,7 +281,20 @@ public final class ClientEffectsController {
 	}
 
 	public static int getClicksPerSecond() {
+		pruneClicks(System.nanoTime());
 		return CLICKS.size();
+	}
+
+	public static void recordMouseClick() {
+		long now = System.nanoTime();
+		CLICKS.addLast(now);
+		pruneClicks(now);
+	}
+
+	private static void pruneClicks(long now) {
+		while (!CLICKS.isEmpty() && now - CLICKS.peekFirst() >= 1_000_000_000L) {
+			CLICKS.removeFirst();
+		}
 	}
 
 	public static void renderEffects(net.minecraft.client.gui.GuiGraphics graphics) {

@@ -12,6 +12,7 @@ import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.util.Mth;
 import org.jspecify.annotations.NonNull;
 
 import java.util.ArrayList;
@@ -35,7 +36,7 @@ public final class InventoryHudRenderer {
 			return;
 		}
 
-		float scale = getEffectiveScale(minecraft, player, config.scale);
+		float scale = getEffectiveScale(minecraft, player);
 		int contentHeight = getContentHeight(player);
 		int guiWidth = minecraft.getWindow().getGuiScaledWidth();
 		int guiHeight = minecraft.getWindow().getGuiScaledHeight();
@@ -49,6 +50,7 @@ public final class InventoryHudRenderer {
 		x = 0;
 		y = 0;
 		int width = 190;
+		int hudColor = VisualSettings.effectiveHudColor(HudModule.INVENTORY);
 		if (VisualSettings.showVitals) {
 			panel(graphics, x, y, width, 22);
 			@NonNull Component health = Component.translatable("verityvisuals.hud.health",
@@ -56,9 +58,9 @@ public final class InventoryHudRenderer {
 			@NonNull Component food = Component.translatable("verityvisuals.hud.food",
 					player.getFoodData().getFoodLevel());
 			graphics.drawString(minecraft.font, fitText(minecraft, health, 98),
-					x + 7, y + 7, config.color);
+					x + 7, y + 7, hudColor);
 			graphics.drawString(minecraft.font, fitText(minecraft, food, 72),
-					x + 111, y + 7, config.color);
+					x + 111, y + 7, hudColor);
 			y += 27;
 		}
 
@@ -105,7 +107,7 @@ public final class InventoryHudRenderer {
 				panel(graphics, x, y, width, height);
 				graphics.renderItem(selected, x + 5, y + 3);
 				graphics.drawString(minecraft.font, fitText(minecraft, selected.getHoverName(), width - 34),
-						x + 26, y + 7, config.color);
+						x + 26, y + 7, hudColor);
 				if (selected.isDamageableItem()) {
 					int percent = durabilityPercent(selected);
 					graphics.drawString(minecraft.font,
@@ -134,7 +136,7 @@ public final class InventoryHudRenderer {
 					int durationX = x + width - minecraft.font.width(duration) - 7;
 					graphics.drawString(minecraft.font,
 							fitText(minecraft, Component.literal(name), durationX - x - 28),
-							x + 24, rowY + 4, config.color);
+							x + 24, rowY + 4, hudColor);
 					graphics.drawString(minecraft.font, duration, durationX, rowY + 4, MUTED);
 				}
 			}
@@ -142,13 +144,15 @@ public final class InventoryHudRenderer {
 		graphics.pose().popMatrix();
 	}
 
-	private static float getEffectiveScale(Minecraft minecraft, Player player, float elementScale) {
+	private static float getEffectiveScale(Minecraft minecraft, Player player) {
 		int contentHeight = getContentHeight(player);
 		int guiWidth = minecraft.getWindow().getGuiScaledWidth();
 		int guiHeight = minecraft.getWindow().getGuiScaledHeight();
 		float widthScale = Math.max(0.1F, (guiWidth - 16.0F) / 190.0F);
 		float heightScale = Math.max(0.1F, (guiHeight - 16.0F) / contentHeight);
-		return Math.min(VisualSettings.hudScale * elementScale, Math.min(widthScale, heightScale));
+		float scale = Mth.clamp(VisualSettings.effectiveHudScale(HudModule.INVENTORY),
+				0.40F, 1.00F);
+		return Math.min(scale, Math.min(widthScale, heightScale));
 	}
 
 	private static int getContentHeight(Player player) {
@@ -180,7 +184,7 @@ public final class InventoryHudRenderer {
 		if (!VisualSettings.inventoryHudEnabled || !config.enabled || minecraft.screen != null) {
 			return new int[]{0, 0, 0, 0};
 		}
-		float scale = getEffectiveScale(minecraft, player, config.scale);
+		float scale = getEffectiveScale(minecraft, player);
 		int width = Math.round(190.0F * scale);
 		int height = Math.round(getContentHeight(player) * scale);
 		int guiWidth = minecraft.getWindow().getGuiScaledWidth();
@@ -192,7 +196,8 @@ public final class InventoryHudRenderer {
 
 	private static void panel(GuiGraphics graphics, int x, int y, int width, int height) {
 		graphics.fill(x, y, x + width, y + height, PANEL);
-		graphics.fill(x, y, x + 2, y + height, VisualSettings.menuAccentColor);
+		graphics.fill(x, y, x + 2, y + height,
+				VisualSettings.effectiveHudColor(HudModule.INVENTORY));
 	}
 
 	private static int durabilityPercent(ItemStack stack) {

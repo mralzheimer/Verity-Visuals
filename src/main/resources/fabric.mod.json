@@ -5,7 +5,7 @@
 	"name": "Verity Visuals",
 	"description": "A client-side visual customization mod.",
 	"authors": ["Verity Visuals"],
-	"license": "CC0-1.0",
+	"license": "MIT",
 	"icon": "assets/verityvisuals/icon.png",
 	"environment": "client",
 	"entrypoints": {
