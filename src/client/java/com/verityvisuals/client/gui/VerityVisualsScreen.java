@@ -35,7 +35,13 @@ public final class VerityVisualsScreen extends Screen {
 	private static final int TEXT = 0xFFF2F2F2;
 	private static final int MUTED = 0xFF92969D;
 	private static final int PANEL = 0xF018191C;
+	private static final int AUTO_SWAP_ERROR_COLOR = 0xFFFF7777;
+	private static final int CAT_PHOTO_ACTIVATION_COLOR = 0xFF55D66B;
+	private static final int CAT_PHOTO_DEACTIVATION_COLOR = 0xFFFF5555;
 	private static final Tab[] TABS = Tab.values();
+	private static final @NonNull Identifier CAT_PHOTO_TEXTURE = Identifier
+			.fromNamespaceAndPath(VerityVisualsClient.MOD_ID, "textures/gui/cat_photo.png");
+	private static final Bounds CAT_PHOTO_IMAGE = new Bounds(77, 266, 96, 128);
 
 	private final Map<String, Float> hoverValues = new HashMap<>();
 	private final Map<String, Float> toggleValues = new HashMap<>();
@@ -51,7 +57,7 @@ public final class VerityVisualsScreen extends Screen {
 	private @Nullable Layout sliderDragLayout;
 	private boolean resetConfirmation;
 	private @Nullable String notificationKey;
-	private @Nullable String autoSwapValidationError;
+	private @Nullable AutoSwapFeedback autoSwapFeedback;
 	private long notificationAt;
 	private float cursorGlowX = Float.NaN;
 	private float cursorGlowY = Float.NaN;
@@ -69,7 +75,16 @@ public final class VerityVisualsScreen extends Screen {
 	private @Nullable EditBox waypointYInput;
 	private @Nullable EditBox waypointZInput;
 	private @Nullable EditBox autoSwapItemInput;
+	private @Nullable EditBox redInput;
+	private @Nullable EditBox greenInput;
+	private @Nullable EditBox blueInput;
 	private boolean capturingAutoSwapKey;
+	private @Nullable String activeRgbField;
+	private @Nullable String activeColorId;
+	private @Nullable String activeRgbPreset;
+	private int rgbRed;
+	private int rgbGreen;
+	private int rgbBlue;
 
 	public VerityVisualsScreen() {
 		super(Component.translatable("verityvisuals.menu.title"));
@@ -92,21 +107,41 @@ public final class VerityVisualsScreen extends Screen {
 		waypointNameInput = createTextInput(318, 112, 280, 24,
 				Objects.requireNonNull(Component.translatable("verityvisuals.waypoint.name.placeholder")),
 				32, waypointName, (@NonNull String value) -> waypointName = value);
-		waypointXInput = createCoordinateInput(318, 152, 86,
+		waypointXInput = createCoordinateInput(318, 146, 86,
 				Objects.requireNonNull(Component.translatable("verityvisuals.waypoint.x.placeholder")), waypointX,
 				(@NonNull String value) -> waypointX = value);
-		waypointYInput = createCoordinateInput(412, 152, 86,
+		waypointYInput = createCoordinateInput(412, 146, 86,
 				Objects.requireNonNull(Component.translatable("verityvisuals.waypoint.y.placeholder")), waypointY,
 				(@NonNull String value) -> waypointY = value);
-		waypointZInput = createCoordinateInput(506, 152, 92,
+		waypointZInput = createCoordinateInput(506, 146, 92,
 				Objects.requireNonNull(Component.translatable("verityvisuals.waypoint.z.placeholder")), waypointZ,
 				(@NonNull String value) -> waypointZ = value);
-		autoSwapItemInput = createTextInput(24, 126, 280, 24,
+		autoSwapItemInput = createTextInput(24, 120, 280, 24,
 				Objects.requireNonNull(Component.translatable("verityvisuals.autoswap.item_hint")),
 				64, autoSwapItemDraft, (@NonNull String value) -> {
 					autoSwapItemDraft = value;
-					autoSwapValidationError = null;
+					autoSwapFeedback = null;
 				});
+		int rgbX = (PANEL_WIDTH - 360) / 2;
+		int rgbY = (PANEL_HEIGHT - 260) / 2;
+		redInput = createRgbInput(rgbX + 30, rgbY + 128, rgbRed,
+				value -> rgbRed = clampRgb(value));
+		greenInput = createRgbInput(rgbX + 112, rgbY + 128, rgbGreen,
+				value -> rgbGreen = clampRgb(value));
+		blueInput = createRgbInput(rgbX + 194, rgbY + 128, rgbBlue,
+				value -> rgbBlue = clampRgb(value));
+	}
+
+	private EditBox createRgbInput(int x, int y, int value, Consumer<@NonNull String> responder) {
+		EditBox input = new EditBox(font, x + 8, y + 2, 48, 20, Component.empty());
+		input.setMaxLength(3);
+		input.setBordered(false);
+		input.setTextColor(TEXT);
+		input.setTextColorUneditable(TEXT);
+		input.setFilter(rgbValue -> isRgbInput(Objects.requireNonNull(rgbValue)));
+		input.setResponder(responder);
+		input.setValue(Objects.requireNonNull(Integer.toString(value)));
+		return input;
 	}
 
 	private EditBox createCoordinateInput(int x, int y, int width, @NonNull Component hint,
@@ -119,7 +154,8 @@ public final class VerityVisualsScreen extends Screen {
 	private EditBox createTextInput(int x, int y, int width, int height,
 			@NonNull Component hint, int maxLength, @NonNull String value,
 			@NonNull Consumer<@NonNull String> responder) {
-		EditBox input = new EditBox(font, x, y, width, height, Component.empty());
+		EditBox input = new EditBox(font, x + 8, y + 2, width - 16, height - 4,
+				Component.empty());
 		input.setMaxLength(maxLength);
 		input.setBordered(false);
 		input.setTextColor(TEXT);
@@ -167,7 +203,7 @@ public final class VerityVisualsScreen extends Screen {
 		int panelColor = withOpacity(PANEL,
 				VisualSettings.menuTransparency * (0.78F + 0.22F * animation));
 		int accent = VisualSettings.menuAccentColor;
-		graphics.fill(0, 0, PANEL_WIDTH, PANEL_HEIGHT, panelColor);
+		drawRoundedPanel(graphics, 0, 0, PANEL_WIDTH, PANEL_HEIGHT, 12, panelColor);
 		graphics.fill(0, 0, PANEL_WIDTH, 3, accent);
 		graphics.drawString(font, Component.translatable("verityvisuals.menu.title"),
 				18, 15, TEXT, false);
@@ -195,17 +231,24 @@ public final class VerityVisualsScreen extends Screen {
 		graphics.pose().popMatrix();
 
 		graphics.fill(16, PANEL_HEIGHT - 20, PANEL_WIDTH - 16, PANEL_HEIGHT - 19, 0xFF34363A);
-		graphics.drawString(font, Component.translatable("verityvisuals.menu.close_hint"),
-				18, PANEL_HEIGHT - 10, MUTED, false);
+		Component hint = Component.translatable(
+				"verityvisuals.menu.close_hint", VerityVisualsClient.openMenuKeyName());
+		Component fittedHint = fitText(hint, PANEL_WIDTH - 36);
+		graphics.drawString(font, fittedHint,
+				18, PANEL_HEIGHT - 14, MUTED, false);
 		String notification = notificationKey;
 		if (notification != null && System.nanoTime() - notificationAt < 1_800_000_000L) {
 			Component message = Component.translatable(notification);
-			graphics.drawString(font, message,
-					PANEL_WIDTH - font.width(message) - 20,
-					PANEL_HEIGHT - 10, accent, false);
+			Component fittedMessage = fitText(message, 220);
+			graphics.drawString(font, fittedMessage,
+					PANEL_WIDTH - font.width(fittedMessage) - 20,
+					PANEL_HEIGHT - 14, accent, false);
 		}
 		if (resetConfirmation) {
 			drawResetConfirmation(graphics, panelMouseX, panelMouseY);
+		}
+		if (activeColorId != null) {
+			drawRgbEditor(graphics, panelMouseX, panelMouseY);
 		}
 		graphics.pose().popMatrix();
 
@@ -257,12 +300,12 @@ public final class VerityVisualsScreen extends Screen {
 			boolean selected = tab == selectedTab;
 			float hover = animate(hoverValues, "tab." + tab.name(),
 					inside(mouseX, mouseY, x, 43, 98, 25) ? 1.0F : 0.0F);
-			graphics.fill(x, 43, x + 98, 68,
+			drawRoundedPanel(graphics, x, 43, 98, 25, 7,
 					selected ? 0xFF303136 : interpolateColor(0xFF202124, 0xFF292A2E, hover));
 			if (selected) {
 				graphics.fill(x, 66, x + 98, 68, VisualSettings.menuAccentColor);
 			}
-			graphics.drawCenteredString(font, Component.translatable(tab.translationKey),
+			graphics.drawCenteredString(font, fitText(Component.translatable(tab.translationKey), 88),
 					x + 49, 51, selected ? TEXT : MUTED);
 		}
 	}
@@ -281,18 +324,22 @@ public final class VerityVisualsScreen extends Screen {
 			boolean selected = module == selectedHud;
 			float hover = animate(hoverValues, "hud." + module.name(),
 					inside(mouseX, mouseY, 18, y, 214, 21) ? 1.0F : 0.0F);
-			graphics.fill(18, y, 232, y + 21, selected
+			drawRoundedPanel(graphics, 18, y, 214, 21, 6, selected
 					? 0xFF303136
 					: interpolateColor(0xFF202124, 0xFF2C2D31, hover));
 			graphics.drawString(font,
-					Component.translatable("verityvisuals.hud.module." + module.id()),
+					fitText(Component.translatable("verityvisuals.hud.module." + module.id()), 152),
 					26, y + 6, TEXT, false);
 			drawToggle(graphics, "hud." + module.name(), 188, y + 4,
 					hudEnabled(module), mouseX, mouseY);
 		}
+		if (VisualSettings.catPhotoEnabled) {
+			drawCatPhoto(graphics, CAT_PHOTO_IMAGE.x(), CAT_PHOTO_IMAGE.y(),
+					CAT_PHOTO_IMAGE.width(), CAT_PHOTO_IMAGE.height());
+		}
 
 		HudElementConfig config = VisualSettings.hudElement(selectedHud);
-		graphics.fill(248, 80, 622, 398, 0x77202023);
+		drawRoundedPanel(graphics, 248, 80, 374, 318, 9, 0x77202023);
 		graphics.drawString(font,
 				Component.translatable("verityvisuals.hud.general_title"),
 				262, 90, MUTED, false);
@@ -349,40 +396,45 @@ public final class VerityVisualsScreen extends Screen {
 				Component.translatable("verityvisuals.hud_editor.open"), mouseX, mouseY);
 	}
 
+	static void drawCatPhoto(GuiGraphics graphics, int x, int y, int width, int height) {
+		graphics.blit(CAT_PHOTO_TEXTURE, x, y, x + width, y + height,
+				0.0F, 1.0F, 0.0F, 1.0F);
+	}
+
 	private void drawVisualsTab(GuiGraphics graphics, float mouseX, float mouseY) {
 		drawSection(graphics, 20, 84, "verityvisuals.feature.block_outline");
-		drawMiniToggle(graphics, "visual.outline", 470, 82,
+		drawMiniToggle(graphics, "visual.outline", 450, 82,
 				Component.translatable("verityvisuals.state.enabled"), VisualSettings.blockOutlineEnabled,
 				mouseX, mouseY);
-		drawSlider(graphics, "outlineThickness", 30, 124, 270,
+		drawSlider(graphics, "outlineThickness", 30, 116, 270,
 				VisualSettings.outlineThickness, 1.0F, 6.0F,
 				Component.translatable("verityvisuals.setting.outline_thickness"));
-		drawColorButton(graphics, "outlineColor", 326, 132, 170, 25,
+		drawColorButton(graphics, "outlineColor", 326, 124, 170, 25,
 				Component.translatable("verityvisuals.setting.outline_color"),
 				VisualSettings.outlineColor, mouseX, mouseY);
 
-		drawSection(graphics, 20, 178, "verityvisuals.feature.china_hat");
-		drawMiniToggle(graphics, "visual.hat", 470, 176,
+		drawSection(graphics, 20, 164, "verityvisuals.feature.china_hat");
+		drawMiniToggle(graphics, "visual.hat", 450, 162,
 				Component.translatable("verityvisuals.state.enabled"), VisualSettings.chinaHatEnabled,
 				mouseX, mouseY);
-		drawSlider(graphics, "hatSize", 30, 218, 270,
+		drawSlider(graphics, "hatSize", 30, 196, 270,
 				VisualSettings.chinaHatSize, 0.4F, 1.3F,
 				Component.translatable("verityvisuals.setting.hat_size"));
-		drawSlider(graphics, "hatHeight", 326, 218, 270,
+		drawSlider(graphics, "hatHeight", 326, 196, 270,
 				VisualSettings.chinaHatHeight, 0.25F, 1.0F,
 				Component.translatable("verityvisuals.setting.hat_height"));
-		drawSlider(graphics, "hatOpacity", 30, 274, 270,
+		drawSlider(graphics, "hatOpacity", 30, 246, 270,
 				VisualSettings.chinaHatOpacity, 0.1F, 1.0F,
 				Component.translatable("verityvisuals.setting.hat_opacity"));
-		drawColorButton(graphics, "hatColor", 326, 282, 170, 25,
+		drawColorButton(graphics, "hatColor", 326, 254, 170, 25,
 				Component.translatable("verityvisuals.setting.hat_color"),
 				VisualSettings.chinaHatColor, mouseX, mouseY);
 
-		drawSection(graphics, 20, 328, "verityvisuals.feature.fullbright");
-		drawMiniToggle(graphics, "visual.brightness", 470, 326,
+		drawSection(graphics, 20, 296, "verityvisuals.feature.fullbright");
+		drawMiniToggle(graphics, "visual.brightness", 450, 294,
 				Component.translatable("verityvisuals.state.enabled"), VisualSettings.fullbrightEnabled,
 				mouseX, mouseY);
-		drawSlider(graphics, "brightness", 326, 366, 270,
+		drawSlider(graphics, "brightness", 326, 334, 270,
 				VisualSettings.brightness, 0.6F, 1.0F,
 				Component.translatable("verityvisuals.setting.brightness_intensity"));
 	}
@@ -390,54 +442,55 @@ public final class VerityVisualsScreen extends Screen {
 	private void drawEffectsTab(GuiGraphics graphics, float mouseX, float mouseY) {
 		graphics.drawString(font, Component.translatable("verityvisuals.effects.hit"),
 				24, 84, TEXT, false);
-		drawMiniToggle(graphics, "effect.hit", 470, 82,
+		drawMiniToggle(graphics, "effect.hit", 450, 82,
 				Component.translatable("verityvisuals.state.enabled"), VisualSettings.hitEffectEnabled,
 				mouseX, mouseY);
 		drawSlider(graphics, "hitDuration", 32, 112, 280,
 				VisualSettings.hitEffectDuration, 0.1F, 2.0F,
 				Component.translatable("verityvisuals.effects.hit_duration"));
-		drawSlider(graphics, "hitParticleCount", 344, 112, 280,
+		drawSlider(graphics, "hitParticleCount", 344, 112, 260,
 				VisualSettings.hitEffectParticleCount, 6.0F, 80.0F,
 				Component.translatable("verityvisuals.effects.particle_count"));
-		drawSlider(graphics, "hitParticleSize", 32, 156, 280,
+		drawSlider(graphics, "hitParticleSize", 32, 148, 280,
 				VisualSettings.hitEffectParticleSize, 0.2F, 2.0F,
 				Component.translatable("verityvisuals.effects.particle_size"));
-		drawColorButton(graphics, "hitColor", 344, 164, 280, 25,
+		drawColorButton(graphics, "hitColor", 344, 154, 260, 25,
 				Component.translatable("verityvisuals.effects.color"),
 				VisualSettings.hitEffectColor, mouseX, mouseY);
 
-		graphics.fill(22, 201, PANEL_WIDTH - 22, 202, 0xFF34363A);
+		graphics.fill(22, 188, PANEL_WIDTH - 22, 189, 0xFF34363A);
 		graphics.drawString(font, Component.translatable("verityvisuals.effects.kill"),
-				24, 213, TEXT, false);
-		drawMiniToggle(graphics, "effect.kill", 470, 211,
+				24, 200, TEXT, false);
+		drawMiniToggle(graphics, "effect.kill", 450, 198,
 				Component.translatable("verityvisuals.state.enabled"), VisualSettings.killEffectEnabled,
 				mouseX, mouseY);
-		drawButton(graphics, "killEffectType", 32, 242, 280, 25,
+		drawButton(graphics, "killEffectType", 32, 226, 280, 25,
 				Component.translatable("verityvisuals.effects.kill_type",
 						Component.translatable("verityvisuals.effects.kill."
 								+ VisualSettings.killEffectType.toLowerCase(Locale.ROOT))),
 				mouseX, mouseY);
-		drawSlider(graphics, "killDuration", 344, 230, 280,
+		drawSlider(graphics, "killDuration", 344, 218, 260,
 				VisualSettings.killEffectDuration, 0.5F, 5.0F,
 				Component.translatable("verityvisuals.effects.kill_duration"));
-		drawSlider(graphics, "effectCount", 32, 278, 280,
+		drawSlider(graphics, "effectCount", 32, 260, 280,
 				VisualSettings.effectParticleCount, 6.0F, 80.0F,
 				Component.translatable("verityvisuals.effects.particle_count"));
-		drawSlider(graphics, "effectSize", 344, 278, 280,
+		drawSlider(graphics, "effectSize", 344, 260, 260,
 				VisualSettings.effectParticleSize, 0.2F, 2.0F,
 				Component.translatable("verityvisuals.effects.particle_size"));
-		drawButton(graphics, "effectColorMode", 32, 315, 280, 25,
+		drawButton(graphics, "effectColorMode", 32, 294, 280, 25,
 				Component.translatable("verityvisuals.effects.color_mode",
 						Component.translatable("verityvisuals.effects.color."
 								+ VisualSettings.effectColorMode.toLowerCase(Locale.ROOT))),
 				mouseX, mouseY);
 		if ("CUSTOM".equals(VisualSettings.effectColorMode)) {
-			drawColorButton(graphics, "effectCustomColor", 344, 315, 280, 25,
+			drawColorButton(graphics, "effectCustomColor", 344, 294, 260, 25,
 					Component.translatable("verityvisuals.effects.custom_color"),
 					VisualSettings.effectCustomColor, mouseX, mouseY);
 		}
-		graphics.drawString(font, Component.translatable("verityvisuals.effects.description"),
-				24, 354, MUTED, false);
+		graphics.drawWordWrap(font,
+				Component.translatable("verityvisuals.effects.description"),
+				24, 330, PANEL_WIDTH - 48, MUTED);
 	}
 
 	private void drawWaypointsTab(GuiGraphics graphics, float mouseX, float mouseY) {
@@ -485,29 +538,29 @@ public final class VerityVisualsScreen extends Screen {
 		}
 		graphics.drawString(font, Component.translatable("verityvisuals.waypoint.editor"), 318, 92, TEXT, false);
 		drawTextField(graphics, "waypoint.name", 318, 112, 280, 24, mouseX, mouseY);
-		drawTextField(graphics, "waypoint.x", 318, 152, 86, 24, mouseX, mouseY);
-		drawTextField(graphics, "waypoint.y", 412, 152, 86, 24, mouseX, mouseY);
-		drawTextField(graphics, "waypoint.z", 506, 152, 92, 24, mouseX, mouseY);
-		drawButton(graphics, "waypointNew", 318, 192, 130, 28,
+		drawTextField(graphics, "waypoint.x", 318, 146, 86, 24, mouseX, mouseY);
+		drawTextField(graphics, "waypoint.y", 412, 146, 86, 24, mouseX, mouseY);
+		drawTextField(graphics, "waypoint.z", 506, 146, 92, 24, mouseX, mouseY);
+		drawButton(graphics, "waypointNew", 318, 184, 130, 28,
 				Component.translatable("verityvisuals.waypoint.new"), mouseX, mouseY);
-		drawButton(graphics, "waypointSave", 456, 192, 142, 28,
+		drawButton(graphics, "waypointSave", 456, 184, 142, 28,
 				Component.translatable("verityvisuals.waypoint.save"), mouseX, mouseY);
-		drawButton(graphics, "waypointDelete", 318, 232, 130, 28,
+		drawButton(graphics, "waypointDelete", 318, 220, 130, 28,
 				Component.translatable("verityvisuals.waypoint.delete"), mouseX, mouseY);
-		drawButton(graphics, "waypointCurrent", 456, 232, 142, 28,
+		drawButton(graphics, "waypointCurrent", 456, 220, 142, 28,
 				Component.translatable("verityvisuals.waypoint.use_current"), mouseX, mouseY);
-		drawColorButton(graphics, "waypointColor", 318, 272, 280, 28,
+		drawColorButton(graphics, "waypointColor", 318, 256, 280, 28,
 				Component.translatable("verityvisuals.setting.change_color"),
 				selectedWaypoint >= 0 && selectedWaypoint < VisualSettings.waypoints.size()
 						? VisualSettings.waypoints.get(selectedWaypoint).color
 						: 0xFFFFC900,
 				mouseX, mouseY);
-		drawMiniToggle(graphics, "waypoint.through_walls", 318, 312,
+		drawMiniToggle(graphics, "waypoint.through_walls", 318, 296,
 				Component.translatable("verityvisuals.waypoint.through_walls"),
 				VisualSettings.waypointThroughWallsEnabled, mouseX, mouseY);
 	}
 
-	private void drawTextField(GuiGraphics graphics, String id, int x, int y, int width, int height,
+	private void drawTextField(@NonNull GuiGraphics graphics, @NonNull String id, int x, int y, int width, int height,
 			float mouseX, float mouseY) {
 		controlBounds.put(id, new Bounds(x, y, width, height));
 		EditBox input = textInput(id);
@@ -516,7 +569,7 @@ public final class VerityVisualsScreen extends Screen {
 		}
 		boolean focused = id.equals(activeTextField);
 		float hover = inside(mouseX, mouseY, x, y, width, height) ? 1.0F : 0.0F;
-		graphics.fill(x, y, x + width, y + height,
+		drawRoundedPanel(graphics, x, y, width, height, 6,
 				interpolateColor(0xFF202124, 0xFF303136, hover));
 		if (focused) {
 			graphics.fill(x, y, x + width, y + 2, VisualSettings.menuAccentColor);
@@ -524,21 +577,20 @@ public final class VerityVisualsScreen extends Screen {
 		input.render(graphics, Math.round(mouseX), Math.round(mouseY), 0.0F);
 	}
 
-	private void drawAutoSwapTab(GuiGraphics graphics, float mouseX, float mouseY) {
+	private void drawAutoSwapTab(@NonNull GuiGraphics graphics, float mouseX, float mouseY) {
 		drawMiniToggle(graphics, "autoswap.enabled", 24, 92,
 				Component.translatable("verityvisuals.state.enabled"), VisualSettings.autoSwapEnabled,
 				mouseX, mouseY);
-		drawTextField(graphics, "autoswap.item", 24, 126, 280, 24, mouseX, mouseY);
-		drawButton(graphics, "autoswap.save", 314, 126, 140, 24,
+		drawTextField(graphics, "autoswap.item", 24, 120, 280, 24, mouseX, mouseY);
+		drawButton(graphics, "autoswap.save", 314, 120, 140, 24,
 				Component.translatable("verityvisuals.autoswap.save"), mouseX, mouseY);
-		String validationError = autoSwapValidationError;
-		if (validationError != null) {
-			graphics.drawString(font, Component.translatable(validationError),
-					24, 158, 0xFFFF7777, false);
+		AutoSwapFeedback feedback = autoSwapFeedback;
+		if (feedback != null) {
+			graphics.drawString(font, feedback.message(), 24, 152, feedback.color(), false);
 		}
 		graphics.drawString(font, Component.translatable("verityvisuals.autoswap.activation_key"),
-				24, 178, TEXT, false);
-		drawButton(graphics, "autoswap.key", 24, 196, 260, 28,
+				24, 170, TEXT, false);
+		drawButton(graphics, "autoswap.key", 24, 188, 260, 28,
 				capturingAutoSwapKey
 						? Component.translatable("verityvisuals.autoswap.press_key")
 						: Component.translatable("verityvisuals.autoswap.key_binding",
@@ -546,11 +598,11 @@ public final class VerityVisualsScreen extends Screen {
 				mouseX, mouseY);
 		if (AutoSwapController.hasHotbarKeyConflict()) {
 			graphics.drawString(font, Component.translatable("verityvisuals.autoswap.key_conflict"),
-					24, 228, 0xFFFF7777, false);
+					24, 220, 0xFFFF7777, false);
 		}
 		graphics.drawWordWrap(font,
 				Component.translatable("verityvisuals.autoswap.description"),
-				24, 242, 574, MUTED);
+				24, 234, 574, MUTED);
 	}
 
 	private void drawSettingsTab(GuiGraphics graphics, float mouseX, float mouseY) {
@@ -560,26 +612,31 @@ public final class VerityVisualsScreen extends Screen {
 		drawColorButton(graphics, "menuAccent", 326, 110, 220, 25,
 				Component.translatable("verityvisuals.settings.accent"),
 				VisualSettings.menuAccentColor, mouseX, mouseY);
-		drawSlider(graphics, "menuTransparency", 30, 164, 270,
+		drawSlider(graphics, "menuTransparency", 30, 150, 270,
 				VisualSettings.menuTransparency, 0.45F, 1.0F,
 				Component.translatable("verityvisuals.settings.transparency"));
-		drawSlider(graphics, "animationIntensity", 326, 218, 270,
+		drawSlider(graphics, "animationIntensity", 326, 150, 270,
 				VisualSettings.animationIntensity, 0.0F, 1.5F,
 				Component.translatable("verityvisuals.settings.animation"));
-		drawMiniToggle(graphics, "setting.menu_glow", 30, 224,
+		drawMiniToggle(graphics, "setting.menu_glow", 30, 198,
 				Component.translatable("verityvisuals.settings.menu_glow"), VisualSettings.menuGlowEnabled,
 				mouseX, mouseY);
-		drawColorButton(graphics, "cursorGlowColor", 30, 258, 220, 25,
+		drawColorButton(graphics, "cursorGlowColor", 30, 234, 220, 25,
 				Component.translatable("verityvisuals.settings.cursor_glow"),
 				VisualSettings.cursorGlowColor, mouseX, mouseY);
-		drawButton(graphics, "reset", 30, 302, 220, 30,
+		drawButton(graphics, "reset", 30, 278, 220, 30,
 				Component.translatable("verityvisuals.settings.reset"), mouseX, mouseY);
-		graphics.drawString(font, Component.translatable("verityvisuals.settings.reset_hint"),
-				30, 344, MUTED, false);
+		graphics.drawString(font, Component.translatable("verityvisuals.config.section"),
+				326, 244, MUTED, false);
+		drawButton(graphics, "configs", 326, 278, 220, 30,
+				Component.translatable("verityvisuals.config.open"), mouseX, mouseY);
+		graphics.drawWordWrap(font,
+				Component.translatable("verityvisuals.settings.reset_hint"),
+				30, 342, 270, MUTED);
 	}
 
 	private void drawSection(GuiGraphics graphics, int x, int y, @NonNull String translationKey) {
-		graphics.drawString(font, Component.translatable(translationKey), x, y, TEXT, false);
+		graphics.drawString(font, fitText(Component.translatable(translationKey), 430), x, y, TEXT, false);
 		graphics.fill(x, y + 20, PANEL_WIDTH - 20, y + 21, 0xFF34363A);
 	}
 
@@ -589,10 +646,10 @@ public final class VerityVisualsScreen extends Screen {
 		float progress = animate(toggleValues, id, enabled ? 1.0F : 0.0F);
 		float hover = animate(hoverValues, "toggle." + id,
 				insideToggle(mouseX, mouseY, x, y) ? 1.0F : 0.0F);
-		graphics.fill(x, y, x + 34, y + 14,
+		drawRoundedPanel(graphics, x, y, 34, 14, 7,
 				interpolateColor(0xFF505158, VisualSettings.menuAccentColor, progress));
-		graphics.fill(x + Math.round(2 + progress * 18), y + 2,
-				x + Math.round(12 + progress * 18), y + 12,
+		int knobX = x + Math.round(2 + progress * 18);
+		drawRoundedPanel(graphics, knobX, y + 2, 10, 10, 5,
 				interpolateColor(0xFFD8D8D8, 0xFFFFFFFF, hover));
 	}
 
@@ -606,7 +663,7 @@ public final class VerityVisualsScreen extends Screen {
 	private void drawSlider(GuiGraphics graphics, @NonNull String id, int x, int y, int sliderWidth,
 			float value, float minimum, float maximum, @NonNull Component label) {
 		sliderBounds.put(id, new SliderBounds(x - 4, y + 14, sliderWidth + 8));
-		graphics.drawString(font, label, x, y, MUTED, false);
+		graphics.drawString(font, fitText(label, Math.max(40, sliderWidth - 54)), x, y, MUTED, false);
 		float range = maximum - minimum;
 		float fraction = range <= 0.0F ? 0.0F
 				: Math.max(0.0F, Math.min(1.0F, (value - minimum) / range));
@@ -618,7 +675,7 @@ public final class VerityVisualsScreen extends Screen {
 		graphics.fill(knobX, barY - 4, knobX + 8, barY + 7, TEXT);
 		float displayedValue = minimum + range * fraction;
 		graphics.drawString(font, String.format(Locale.ROOT, "%.2f", displayedValue),
-				x + sliderWidth + 9, y + 13, TEXT, false);
+				x + sliderWidth - 36, y, TEXT, false);
 	}
 
 	private void drawButton(GuiGraphics graphics, @NonNull String id, int x, int y, int buttonWidth,
@@ -626,7 +683,7 @@ public final class VerityVisualsScreen extends Screen {
 		controlBounds.put(id, new Bounds(x - 4, y - 4, buttonWidth + 8, buttonHeight + 8));
 		float hover = animate(hoverValues, "button." + id,
 				inside(mouseX, mouseY, x, y, buttonWidth, buttonHeight) ? 1.0F : 0.0F);
-		graphics.fill(x, y, x + buttonWidth, y + buttonHeight,
+		drawRoundedPanel(graphics, x, y, buttonWidth, buttonHeight, 7,
 				interpolateColor(0xFF242529, 0xFF34363A, hover));
 		graphics.fill(x, y, x + 2, y + buttonHeight, VisualSettings.menuAccentColor);
 		graphics.drawCenteredString(font, fitText(label, buttonWidth - 14), x + buttonWidth / 2,
@@ -638,7 +695,7 @@ public final class VerityVisualsScreen extends Screen {
 		controlBounds.put(id, new Bounds(x - 4, y - 4, buttonWidth + 8, buttonHeight + 8));
 		float hover = animate(hoverValues, "button." + id,
 				inside(mouseX, mouseY, x, y, buttonWidth, buttonHeight) ? 1.0F : 0.0F);
-		graphics.fill(x, y, x + buttonWidth, y + buttonHeight,
+		drawRoundedPanel(graphics, x, y, buttonWidth, buttonHeight, 7,
 				interpolateColor(0xFF242529, 0xFF34363A, hover));
 		graphics.fill(x, y, x + 2, y + buttonHeight, VisualSettings.menuAccentColor);
 		int swatchX = x + 8;
@@ -680,6 +737,30 @@ public final class VerityVisualsScreen extends Screen {
 		};
 	}
 
+	private @Nullable EditBox rgbInput(@Nullable String id) {
+		if (id == null) {
+			return null;
+		}
+		return switch (id) {
+			case "rgb.red" -> redInput;
+			case "rgb.green" -> greenInput;
+			case "rgb.blue" -> blueInput;
+			default -> null;
+		};
+	}
+
+	private void setRgbInputFocus() {
+		if (redInput != null) {
+			redInput.setFocused("rgb.red".equals(activeRgbField));
+		}
+		if (greenInput != null) {
+			greenInput.setFocused("rgb.green".equals(activeRgbField));
+		}
+		if (blueInput != null) {
+			blueInput.setFocused("rgb.blue".equals(activeRgbField));
+		}
+	}
+
 	private @Nullable EditBox activeTextInput() {
 		return activeTextField == null ? null : textInput(activeTextField);
 	}
@@ -708,17 +789,17 @@ public final class VerityVisualsScreen extends Screen {
 			if (inside(mouseX, mouseY, 318, 112, 280, 24)) {
 				return "waypoint.name";
 			}
-			if (inside(mouseX, mouseY, 318, 152, 86, 24)) {
+			if (inside(mouseX, mouseY, 318, 146, 86, 24)) {
 				return "waypoint.x";
 			}
-			if (inside(mouseX, mouseY, 412, 152, 86, 24)) {
+			if (inside(mouseX, mouseY, 412, 146, 86, 24)) {
 				return "waypoint.y";
 			}
-			if (inside(mouseX, mouseY, 506, 152, 92, 24)) {
+			if (inside(mouseX, mouseY, 506, 146, 92, 24)) {
 				return "waypoint.z";
 			}
 		} else if (selectedTab == Tab.AUTO_SWAP
-				&& inside(mouseX, mouseY, 24, 126, 280, 24)) {
+				&& inside(mouseX, mouseY, 24, 120, 280, 24)) {
 			return "autoswap.item";
 		}
 		return null;
@@ -748,7 +829,7 @@ public final class VerityVisualsScreen extends Screen {
 		int x = (PANEL_WIDTH - 330) / 2;
 		int y = (PANEL_HEIGHT - 130) / 2;
 		graphics.fill(0, 0, PANEL_WIDTH, PANEL_HEIGHT, 0xAA000000);
-		graphics.fill(x, y, x + 330, y + 130, 0xFF202124);
+		drawRoundedPanel(graphics, x, y, 330, 130, 10, 0xFF202124);
 		graphics.fill(x, y, x + 330, y + 3, VisualSettings.menuAccentColor);
 		graphics.drawCenteredString(font,
 				Component.translatable("verityvisuals.settings.reset_confirm"), PANEL_WIDTH / 2, y + 22, TEXT);
@@ -756,6 +837,91 @@ public final class VerityVisualsScreen extends Screen {
 				Component.translatable("verityvisuals.settings.confirm"), mouseX, mouseY);
 		drawButton(graphics, "resetNo", x + 176, y + 69, 126, 28,
 				Component.translatable("verityvisuals.menu.cancel"), mouseX, mouseY);
+	}
+
+	private void drawRgbEditor(GuiGraphics graphics, float mouseX, float mouseY) {
+		int x = (PANEL_WIDTH - 360) / 2;
+		int y = (PANEL_HEIGHT - 260) / 2;
+		graphics.fill(0, 0, PANEL_WIDTH, PANEL_HEIGHT, 0xAA000000);
+		drawRoundedPanel(graphics, x, y, 360, 260, 10, 0xFF202124);
+		graphics.fill(x, y, x + 360, y + 3, VisualSettings.menuAccentColor);
+		graphics.drawCenteredString(font,
+				Component.translatable("verityvisuals.color.custom_title"),
+				PANEL_WIDTH / 2, y + 18, TEXT);
+
+		graphics.drawString(font,
+				Component.translatable("verityvisuals.color.presets"),
+				x + 30, y + 42, MUTED, false);
+		int presetX = x + 30;
+		for (int index = 0; index < VisualSettings.ColorPreset.values().length; index++) {
+			VisualSettings.ColorPreset preset = VisualSettings.ColorPreset.values()[index];
+			int presetButtonX = presetX + index * 74;
+			boolean selected = preset.id().equals(activeRgbPreset);
+			drawRoundedPanel(graphics, presetButtonX, y + 54, 64, 44, 7,
+					selected ? 0xFF3A3C41 : 0xFF292A2E);
+			drawRoundedPanel(graphics, presetButtonX + 23, y + 59, 18, 18, 6, preset.color());
+			graphics.drawCenteredString(font,
+					Component.translatable("verityvisuals.color.preset."
+							+ preset.id().toLowerCase(Locale.ROOT)),
+					presetButtonX + 32, y + 81, selected ? TEXT : MUTED);
+			controlBounds.put("rgb.preset." + preset.id(),
+					new Bounds(presetButtonX - 3, y + 51, 70, 48));
+		}
+
+		int previewX = x + 278;
+		int previewY = y + 112;
+		int previewColor = 0xFF000000 | (rgbRed << 16) | (rgbGreen << 8) | rgbBlue;
+		drawRoundedPanel(graphics, previewX, previewY, 52, 52, 8, previewColor);
+		graphics.drawCenteredString(font,
+				Component.translatable("verityvisuals.color.preview"),
+				previewX + 26, previewY + 58, MUTED);
+
+		drawRgbInput(graphics, "rgb.red", redInput, x + 30, y + 128,
+				"verityvisuals.color.red", mouseX, mouseY);
+		drawRgbInput(graphics, "rgb.green", greenInput, x + 112, y + 128,
+				"verityvisuals.color.green", mouseX, mouseY);
+		drawRgbInput(graphics, "rgb.blue", blueInput, x + 194, y + 128,
+				"verityvisuals.color.blue", mouseX, mouseY);
+
+		drawButton(graphics, "rgbApply", x + 30, y + 204, 144, 28,
+				Component.translatable("verityvisuals.color.apply"), mouseX, mouseY);
+		drawButton(graphics, "rgbCancel", x + 186, y + 204, 144, 28,
+				Component.translatable("verityvisuals.menu.cancel"), mouseX, mouseY);
+	}
+
+	private void drawRgbInput(GuiGraphics graphics, @NonNull String id, @Nullable EditBox input,
+			int x, int y, @NonNull String labelKey, float mouseX, float mouseY) {
+		controlBounds.put(id, new Bounds(x - 4, y - 4, 72, 32));
+		graphics.drawCenteredString(font, Component.translatable(labelKey), x + 32, y - 16, MUTED);
+		graphics.fill(x, y, x + 64, y + 24,
+				inside(mouseX, mouseY, x, y, 64, 24) ? 0xFF303136 : 0xFF242529);
+		if (id.equals(activeRgbField)) {
+			graphics.fill(x, y, x + 64, y + 2, VisualSettings.menuAccentColor);
+		}
+		if (input != null) {
+			input.render(graphics, Math.round(mouseX), Math.round(mouseY), 0.0F);
+		}
+	}
+
+	private void drawRoundedPanel(GuiGraphics graphics, int x, int y, int width, int height,
+			int radius, int color) {
+		int r = Math.max(0, Math.min(radius, Math.min(width, height) / 2));
+		if (r == 0) {
+			graphics.fill(x, y, x + width, y + height, color);
+			return;
+		}
+		graphics.fill(x + r, y, x + width - r, y + height, color);
+		graphics.fill(x, y + r, x + width, y + height - r, color);
+		for (int dy = 1; dy <= r; dy++) {
+			float normalized = (r - dy + 0.5F) / r;
+			int inset = Math.max(0, r - (int) Math.ceil(r * Math.sqrt(Math.max(0.0F,
+					1.0F - normalized * normalized))));
+			graphics.fill(x + inset, y + dy - 1, x + r, y + dy, color);
+			graphics.fill(x + width - r, y + dy - 1, x + width - inset, y + dy, color);
+			graphics.fill(x + inset, y + height - dy, x + r, y + height - dy + 1, color);
+			graphics.fill(x + width - r, y + height - dy,
+					x + width - inset, y + height - dy + 1, color);
+		}
 	}
 
 	private boolean selectTab(float mouseX, float mouseY) {
@@ -828,20 +994,19 @@ public final class VerityVisualsScreen extends Screen {
 
 	private boolean handleControlClick(@NonNull String id) {
 		switch (id) {
-			case "hud.global_scale" -> VisualSettings.globalHudScaleEnabled =
-					!VisualSettings.globalHudScaleEnabled;
-			case "hud.global_color" -> VisualSettings.globalHudColorEnabled =
-					!VisualSettings.globalHudColorEnabled;
+			case "hud.global_scale" -> VisualSettings.globalHudScaleEnabled = !VisualSettings.globalHudScaleEnabled;
+			case "hud.global_color" -> VisualSettings.globalHudColorEnabled = !VisualSettings.globalHudColorEnabled;
 			case "hudColorAll" -> {
-				VisualSettings.hudColor = nextColor(VisualSettings.hudColor);
-				for (HudModule module : HudModule.values()) {
-					VisualSettings.hudElement(module).color = VisualSettings.hudColor;
-				}
+				openRgbEditor(id, VisualSettings.hudColor);
 			}
-			case "hudColor" -> VisualSettings.hudElement(selectedHud).color =
-					nextColor(VisualSettings.hudElement(selectedHud).color);
+			case "hudColor" -> openRgbEditor(id,
+					VisualSettings.hudElement(selectedHud).color);
 			case "editHud" -> {
 				Minecraft.getInstance().setScreen(new HudEditorScreen());
+				return true;
+			}
+			case "configs" -> {
+				Minecraft.getInstance().setScreen(new ConfigManagerScreen(this));
 				return true;
 			}
 			case "legacy.armor" -> VisualSettings.showArmor = !VisualSettings.showArmor;
@@ -849,13 +1014,13 @@ public final class VerityVisualsScreen extends Screen {
 			case "legacy.effects" -> VisualSettings.showEffects = !VisualSettings.showEffects;
 			case "legacy.vitals" -> VisualSettings.showVitals = !VisualSettings.showVitals;
 			case "legacy.selected" -> VisualSettings.showSelectedItem = !VisualSettings.showSelectedItem;
-			case "outlineColor" -> VisualSettings.outlineColor = nextColor(VisualSettings.outlineColor);
-			case "hatColor" -> VisualSettings.chinaHatColor = nextColor(VisualSettings.chinaHatColor);
+			case "outlineColor" -> openRgbEditor(id, VisualSettings.outlineColor);
+			case "hatColor" -> openRgbEditor(id, VisualSettings.chinaHatColor);
 			case "visual.outline" -> VisualSettings.blockOutlineEnabled = !VisualSettings.blockOutlineEnabled;
 			case "visual.hat" -> VisualSettings.chinaHatEnabled = !VisualSettings.chinaHatEnabled;
 			case "visual.brightness" -> VisualSettings.fullbrightEnabled = !VisualSettings.fullbrightEnabled;
 			case "effect.hit" -> VisualSettings.hitEffectEnabled = !VisualSettings.hitEffectEnabled;
-			case "hitColor" -> VisualSettings.hitEffectColor = nextColor(VisualSettings.hitEffectColor);
+			case "hitColor" -> openRgbEditor(id, VisualSettings.hitEffectColor);
 			case "effect.kill" -> VisualSettings.killEffectEnabled = !VisualSettings.killEffectEnabled;
 			case "killEffectType" -> VisualSettings.killEffectType = switch (VisualSettings.killEffectType) {
 				case "EXPLOSION" -> "BEAM";
@@ -868,17 +1033,18 @@ public final class VerityVisualsScreen extends Screen {
 				case "WHITE" -> "CUSTOM";
 				default -> "THEME";
 			};
-			case "effectCustomColor" -> VisualSettings.effectCustomColor =
-					nextColor(VisualSettings.effectCustomColor);
-			case "menuAccent" -> VisualSettings.menuAccentColor =
-					nextColor(VisualSettings.menuAccentColor);
-			case "cursorGlowColor" -> VisualSettings.cursorGlowColor =
-					nextColor(VisualSettings.cursorGlowColor);
-			case "setting.menu_glow" -> VisualSettings.menuGlowEnabled =
-					!VisualSettings.menuGlowEnabled;
+			case "effectCustomColor" -> openRgbEditor(id, VisualSettings.effectCustomColor);
+			case "menuAccent" -> openRgbEditor(id, VisualSettings.menuAccentColor);
+			case "cursorGlowColor" -> openRgbEditor(id, VisualSettings.cursorGlowColor);
+			case "waypointColor" -> {
+				if (selectedWaypoint >= 0 && selectedWaypoint < VisualSettings.waypoints.size()) {
+					openRgbEditor(id, VisualSettings.waypoints.get(selectedWaypoint).color);
+				}
+			}
+			case "setting.menu_glow" -> VisualSettings.menuGlowEnabled = !VisualSettings.menuGlowEnabled;
 			case "reset" -> resetConfirmation = true;
-			case "waypoint.through_walls" -> VisualSettings.waypointThroughWallsEnabled =
-					!VisualSettings.waypointThroughWallsEnabled;
+			case "waypoint.through_walls" ->
+				VisualSettings.waypointThroughWallsEnabled = !VisualSettings.waypointThroughWallsEnabled;
 			case "autoswap.enabled" -> VisualSettings.autoSwapEnabled = !VisualSettings.autoSwapEnabled;
 			default -> {
 				if (id.startsWith("hud.")) {
@@ -940,55 +1106,55 @@ public final class VerityVisualsScreen extends Screen {
 				}
 			}
 			case VISUALS -> {
-				if (insideToggle(mouseX, mouseY, 604, 84)) {
+				if (insideToggle(mouseX, mouseY, 584, 84)) {
 					VisualSettings.blockOutlineEnabled = !VisualSettings.blockOutlineEnabled;
-				} else if (inside(mouseX, mouseY, 326, 132, 170, 25)) {
-					VisualSettings.outlineColor = nextColor(VisualSettings.outlineColor);
-				} else if (insideToggle(mouseX, mouseY, 604, 178)) {
+				} else if (inside(mouseX, mouseY, 326, 124, 170, 25)) {
+					openRgbEditor("outlineColor", VisualSettings.outlineColor);
+				} else if (insideToggle(mouseX, mouseY, 584, 166)) {
 					VisualSettings.chinaHatEnabled = !VisualSettings.chinaHatEnabled;
-				} else if (inside(mouseX, mouseY, 326, 282, 170, 25)) {
-					VisualSettings.chinaHatColor = nextColor(VisualSettings.chinaHatColor);
-				} else if (insideToggle(mouseX, mouseY, 604, 328)) {
+				} else if (inside(mouseX, mouseY, 326, 254, 170, 25)) {
+					openRgbEditor("hatColor", VisualSettings.chinaHatColor);
+				} else if (insideToggle(mouseX, mouseY, 584, 296)) {
 					VisualSettings.fullbrightEnabled = !VisualSettings.fullbrightEnabled;
 				} else {
 					return false;
 				}
 			}
 			case EFFECTS -> {
-				if (insideToggle(mouseX, mouseY, 604, 84)) {
+				if (insideToggle(mouseX, mouseY, 584, 84)) {
 					VisualSettings.hitEffectEnabled = !VisualSettings.hitEffectEnabled;
-				} else if (inside(mouseX, mouseY, 344, 164, 280, 25)) {
-					VisualSettings.hitEffectColor = nextColor(VisualSettings.hitEffectColor);
-				} else if (insideToggle(mouseX, mouseY, 604, 213)) {
+				} else if (inside(mouseX, mouseY, 344, 154, 260, 25)) {
+					openRgbEditor("hitColor", VisualSettings.hitEffectColor);
+				} else if (insideToggle(mouseX, mouseY, 584, 200)) {
 					VisualSettings.killEffectEnabled = !VisualSettings.killEffectEnabled;
-				} else if (inside(mouseX, mouseY, 32, 242, 280, 25)) {
+				} else if (inside(mouseX, mouseY, 32, 226, 280, 25)) {
 					VisualSettings.killEffectType = switch (VisualSettings.killEffectType) {
 						case "EXPLOSION" -> "BEAM";
 						case "BEAM" -> "RING";
 						case "RING" -> "SPARKLES";
 						default -> "EXPLOSION";
 					};
-				} else if (inside(mouseX, mouseY, 32, 315, 280, 25)) {
+				} else if (inside(mouseX, mouseY, 32, 294, 280, 25)) {
 					VisualSettings.effectColorMode = switch (VisualSettings.effectColorMode) {
 						case "THEME" -> "WHITE";
 						case "WHITE" -> "CUSTOM";
 						default -> "THEME";
 					};
 				} else if ("CUSTOM".equals(VisualSettings.effectColorMode)
-						&& inside(mouseX, mouseY, 344, 315, 280, 25)) {
-					VisualSettings.effectCustomColor = nextColor(VisualSettings.effectCustomColor);
+						&& inside(mouseX, mouseY, 344, 294, 260, 25)) {
+					openRgbEditor("effectCustomColor", VisualSettings.effectCustomColor);
 				} else {
 					return false;
 				}
 			}
 			case SETTINGS -> {
 				if (inside(mouseX, mouseY, 326, 110, 220, 25)) {
-					VisualSettings.menuAccentColor = nextColor(VisualSettings.menuAccentColor);
-				} else if (insideToggle(mouseX, mouseY, 164, 226)) {
+					openRgbEditor("menuAccent", VisualSettings.menuAccentColor);
+				} else if (insideToggle(mouseX, mouseY, 164, 200)) {
 					VisualSettings.menuGlowEnabled = !VisualSettings.menuGlowEnabled;
-				} else if (inside(mouseX, mouseY, 30, 258, 220, 25)) {
-					VisualSettings.cursorGlowColor = nextColor(VisualSettings.cursorGlowColor);
-				} else if (inside(mouseX, mouseY, 30, 302, 220, 30)) {
+				} else if (inside(mouseX, mouseY, 30, 234, 220, 25)) {
+					openRgbEditor("cursorGlowColor", VisualSettings.cursorGlowColor);
+				} else if (inside(mouseX, mouseY, 30, 278, 220, 30)) {
 					resetConfirmation = true;
 					return true;
 				} else {
@@ -996,9 +1162,9 @@ public final class VerityVisualsScreen extends Screen {
 				}
 			}
 			case WAYPOINTS -> {
-				if (insideToggle(mouseX, mouseY, 452, 314)) {
+				if (insideToggle(mouseX, mouseY, 452, 298)) {
 					VisualSettings.waypointThroughWallsEnabled = !VisualSettings.waypointThroughWallsEnabled;
-				} else if (inside(mouseX, mouseY, 318, 192, 130, 28)) {
+				} else if (inside(mouseX, mouseY, 318, 184, 130, 28)) {
 					selectedWaypoint = -1;
 					waypointName = "";
 					waypointX = "";
@@ -1006,13 +1172,13 @@ public final class VerityVisualsScreen extends Screen {
 					waypointZ = "";
 					updateWaypointInputs();
 					setActiveTextField(null);
-				} else if (inside(mouseX, mouseY, 456, 192, 142, 28)) {
+				} else if (inside(mouseX, mouseY, 456, 184, 142, 28)) {
 					saveWaypoint();
-				} else if (inside(mouseX, mouseY, 318, 272, 280, 28) && selectedWaypoint >= 0
+				} else if (inside(mouseX, mouseY, 318, 256, 280, 28) && selectedWaypoint >= 0
 						&& selectedWaypoint < VisualSettings.waypoints.size()) {
 					Waypoint waypoint = VisualSettings.waypoints.get(selectedWaypoint);
-					waypoint.color = nextColor(waypoint.color);
-				} else if (inside(mouseX, mouseY, 318, 232, 130, 28)) {
+					openRgbEditor("waypointColor", waypoint.color);
+				} else if (inside(mouseX, mouseY, 318, 220, 130, 28)) {
 					if (selectedWaypoint >= 0 && selectedWaypoint < VisualSettings.waypoints.size()) {
 						VisualSettings.waypoints.remove(selectedWaypoint);
 						selectedWaypoint = -1;
@@ -1023,7 +1189,7 @@ public final class VerityVisualsScreen extends Screen {
 						updateWaypointInputs();
 						setActiveTextField(null);
 					}
-				} else if (inside(mouseX, mouseY, 456, 232, 142, 28)) {
+				} else if (inside(mouseX, mouseY, 456, 220, 142, 28)) {
 					useCurrentPosition();
 				} else {
 					int pageCount = Math.max(1,
@@ -1060,18 +1226,25 @@ public final class VerityVisualsScreen extends Screen {
 			case AUTO_SWAP -> {
 				if (insideToggle(mouseX, mouseY, 158, 94)) {
 					VisualSettings.autoSwapEnabled = !VisualSettings.autoSwapEnabled;
-				} else if (inside(mouseX, mouseY, 314, 126, 140, 24)) {
+				} else if (inside(mouseX, mouseY, 314, 120, 140, 24)) {
 					String itemIdText = autoSwapItemDraft;
+					if (processCatPhotoCommand(itemIdText)) {
+						return true;
+					}
 					if (itemIdText.isBlank()) {
-						autoSwapValidationError = "verityvisuals.autoswap.item_required";
-						notify(autoSwapValidationError);
+						autoSwapFeedback = new AutoSwapFeedback(
+								Component.translatable("verityvisuals.autoswap.item_required"),
+								AUTO_SWAP_ERROR_COLOR);
+						notify("verityvisuals.autoswap.item_required");
 						return true;
 					}
 					Identifier itemId = Identifier.tryParse(
 							Objects.requireNonNull(itemIdText.strip()));
 					if (itemId == null || !BuiltInRegistries.ITEM.containsKey(itemId)) {
-						autoSwapValidationError = "verityvisuals.autoswap.invalid_item";
-						notify(autoSwapValidationError);
+						autoSwapFeedback = new AutoSwapFeedback(
+								Component.translatable("verityvisuals.autoswap.invalid_item"),
+								AUTO_SWAP_ERROR_COLOR);
+						notify("verityvisuals.autoswap.invalid_item");
 						return true;
 					}
 					VisualSettings.autoSwapItemId = itemId.toString();
@@ -1079,9 +1252,9 @@ public final class VerityVisualsScreen extends Screen {
 					if (autoSwapItemInput != null) {
 						autoSwapItemInput.setValue(autoSwapItemDraft);
 					}
-					autoSwapValidationError = null;
+					autoSwapFeedback = null;
 					notify("verityvisuals.notification.saved");
-				} else if (inside(mouseX, mouseY, 24, 196, 260, 28)) {
+				} else if (inside(mouseX, mouseY, 24, 188, 260, 28)) {
 					setActiveTextField(null);
 					capturingAutoSwapKey = true;
 				}
@@ -1089,6 +1262,28 @@ public final class VerityVisualsScreen extends Screen {
 		}
 		VisualSettings.save();
 		notify("verityvisuals.notification.saved");
+		return true;
+	}
+
+	private boolean processCatPhotoCommand(@NonNull String command) {
+		boolean activate;
+		if ("vv.cat/hud/activate".equals(command)) {
+			activate = true;
+		} else if ("vv.cat/hud/deactivate".equals(command)) {
+			activate = false;
+		} else {
+			return false;
+		}
+
+		VisualSettings.catPhotoEnabled = activate;
+		autoSwapItemDraft = "";
+		if (autoSwapItemInput != null) {
+			autoSwapItemInput.setValue("");
+		}
+		autoSwapFeedback = new AutoSwapFeedback(
+				Component.literal(activate ? "Что-то активируется..." : "Что-то деактивируется..."),
+				activate ? CAT_PHOTO_ACTIVATION_COLOR : CAT_PHOTO_DEACTIVATION_COLOR);
+		VisualSettings.save();
 		return true;
 	}
 
@@ -1111,39 +1306,39 @@ public final class VerityVisualsScreen extends Screen {
 			if (inside(mouseX, mouseY, 18, 78, 620, 30)) {
 				return Component.translatable("verityvisuals.feature.block_outline.description");
 			}
-			if (inside(mouseX, mouseY, 18, 172, 620, 30)) {
+			if (inside(mouseX, mouseY, 18, 158, 620, 30)) {
 				return Component.translatable("verityvisuals.feature.china_hat.description");
 			}
-			if (inside(mouseX, mouseY, 18, 322, 620, 30)) {
+			if (inside(mouseX, mouseY, 18, 290, 620, 30)) {
 				return Component.translatable("verityvisuals.feature.fullbright.description");
 			}
-			if (inside(mouseX, mouseY, 30, 136, 270, 12)) {
+			if (inside(mouseX, mouseY, 30, 128, 270, 12)) {
 				return Component.translatable("verityvisuals.setting.outline_thickness.tooltip");
 			}
-			if (inside(mouseX, mouseY, 30, 230, 270, 12)) {
+			if (inside(mouseX, mouseY, 30, 208, 270, 12)) {
 				return Component.translatable("verityvisuals.setting.hat_size.tooltip");
 			}
-			if (inside(mouseX, mouseY, 326, 230, 270, 12)) {
+			if (inside(mouseX, mouseY, 326, 208, 270, 12)) {
 				return Component.translatable("verityvisuals.setting.hat_height.tooltip");
 			}
-			if (inside(mouseX, mouseY, 30, 286, 270, 12)) {
+			if (inside(mouseX, mouseY, 30, 258, 270, 12)) {
 				return Component.translatable("verityvisuals.setting.hat_opacity.tooltip");
 			}
-			if (inside(mouseX, mouseY, 326, 378, 270, 12)) {
+			if (inside(mouseX, mouseY, 326, 346, 270, 12)) {
 				return Component.translatable("verityvisuals.setting.brightness_intensity.tooltip");
 			}
 		}
 		if (selectedTab == Tab.EFFECTS) {
 			if (inside(mouseX, mouseY, 32, 130, 280, 12)
-					|| inside(mouseX, mouseY, 344, 248, 280, 12)) {
+					|| inside(mouseX, mouseY, 344, 236, 260, 12)) {
 				return Component.translatable("verityvisuals.effects.duration.tooltip");
 			}
-			if (inside(mouseX, mouseY, 344, 130, 280, 12)
-					|| inside(mouseX, mouseY, 32, 296, 280, 12)) {
+			if (inside(mouseX, mouseY, 344, 130, 260, 12)
+					|| inside(mouseX, mouseY, 32, 278, 280, 12)) {
 				return Component.translatable("verityvisuals.effects.particle_count");
 			}
-			if (inside(mouseX, mouseY, 32, 174, 280, 12)
-					|| inside(mouseX, mouseY, 344, 296, 280, 12)) {
+			if (inside(mouseX, mouseY, 32, 166, 280, 12)
+					|| inside(mouseX, mouseY, 344, 278, 260, 12)) {
 				return Component.translatable("verityvisuals.effects.particle_size");
 			}
 		}
@@ -1151,10 +1346,10 @@ public final class VerityVisualsScreen extends Screen {
 			if (inside(mouseX, mouseY, 30, 120, 270, 12)) {
 				return Component.translatable("verityvisuals.settings.menu_scale.tooltip");
 			}
-			if (inside(mouseX, mouseY, 30, 182, 270, 12)) {
+			if (inside(mouseX, mouseY, 30, 168, 270, 12)) {
 				return Component.translatable("verityvisuals.settings.transparency.tooltip");
 			}
-			if (inside(mouseX, mouseY, 326, 236, 270, 12)) {
+			if (inside(mouseX, mouseY, 326, 168, 270, 12)) {
 				return Component.translatable("verityvisuals.settings.animation.tooltip");
 			}
 		}
@@ -1190,7 +1385,7 @@ public final class VerityVisualsScreen extends Screen {
 	}
 
 	private boolean isAutoSwapKeyButton(float mouseX, float mouseY) {
-		return selectedTab == Tab.AUTO_SWAP && inside(mouseX, mouseY, 24, 196, 260, 28);
+		return selectedTab == Tab.AUTO_SWAP && inside(mouseX, mouseY, 24, 188, 260, 28);
 	}
 
 	private void saveWaypoint() {
@@ -1308,6 +1503,102 @@ public final class VerityVisualsScreen extends Screen {
 		return 0xFFFFC900;
 	}
 
+	private void openRgbEditor(@NonNull String id, int color) {
+		activeColorId = id;
+		activeRgbField = null;
+		activeRgbPreset = "menuAccent".equals(id) && "PRESET".equals(VisualSettings.menuAccentColorMode)
+				? VisualSettings.menuAccentPreset
+				: "menuAccent".equals(id) ? null : presetIdForColor(color);
+		rgbRed = (color >>> 16) & 255;
+		rgbGreen = (color >>> 8) & 255;
+		rgbBlue = color & 255;
+		if (redInput != null) {
+			redInput.setValue(Objects.requireNonNull(Integer.toString(rgbRed)));
+		}
+		if (greenInput != null) {
+			greenInput.setValue(Objects.requireNonNull(Integer.toString(rgbGreen)));
+		}
+		if (blueInput != null) {
+			blueInput.setValue(Objects.requireNonNull(Integer.toString(rgbBlue)));
+		}
+	}
+
+	private static int clampRgb(@Nullable String value) {
+		if (value == null || value.isBlank()) {
+			return 0;
+		}
+		try {
+			return Math.max(0, Math.min(255, Integer.parseInt(value)));
+		} catch (NumberFormatException exception) {
+			return 0;
+		}
+	}
+
+	private static boolean isRgbInput(@NonNull String value) {
+		return value.isEmpty()
+				|| (value.codePoints().allMatch(Character::isDigit)
+						&& value.length() <= 3);
+	}
+
+	private int selectedRgbColor() {
+		return 0xFF000000 | (rgbRed << 16) | (rgbGreen << 8) | rgbBlue;
+	}
+
+	private static @Nullable String presetIdForColor(int color) {
+		int opaqueColor = color | 0xFF000000;
+		for (VisualSettings.ColorPreset preset : VisualSettings.ColorPreset.values()) {
+			if ((preset.color() | 0xFF000000) == opaqueColor) {
+				return preset.id();
+			}
+		}
+		return null;
+	}
+
+	private void applyRgbEditor() {
+		int color = selectedRgbColor();
+		if (activeRgbPreset != null) {
+			VisualSettings.ColorPreset preset = VisualSettings.presetById(activeRgbPreset);
+			color = preset.color();
+		}
+		String id = activeColorId;
+		if ("hudColorAll".equals(id)) {
+			VisualSettings.hudColor = color;
+			for (HudModule module : HudModule.values()) {
+				VisualSettings.hudElement(module).color = color;
+			}
+		} else if ("hudColor".equals(id)) {
+			VisualSettings.hudElement(selectedHud).color = color;
+		} else if ("outlineColor".equals(id)) {
+			VisualSettings.outlineColor = color;
+		} else if ("hatColor".equals(id)) {
+			VisualSettings.chinaHatColor = color;
+		} else if ("hitColor".equals(id)) {
+			VisualSettings.hitEffectColor = color;
+		} else if ("effectCustomColor".equals(id)) {
+			VisualSettings.effectCustomColor = color;
+		} else if ("menuAccent".equals(id)) {
+			VisualSettings.menuAccentColor = color;
+			if (activeRgbPreset != null) {
+				VisualSettings.menuAccentColorMode = "PRESET";
+				VisualSettings.menuAccentPreset = activeRgbPreset;
+			} else {
+				VisualSettings.menuAccentColorMode = "CUSTOM";
+				VisualSettings.menuAccentCustomColor = color;
+			}
+		} else if ("cursorGlowColor".equals(id)) {
+			VisualSettings.cursorGlowColor = color;
+		} else if ("waypointColor".equals(id)
+				&& selectedWaypoint >= 0
+				&& selectedWaypoint < VisualSettings.waypoints.size()) {
+			VisualSettings.waypoints.get(selectedWaypoint).color = color;
+		}
+		activeColorId = null;
+		activeRgbField = null;
+		activeRgbPreset = null;
+		VisualSettings.save();
+		notify("verityvisuals.notification.saved");
+	}
+
 	private static int withOpacity(int argb, float opacity) {
 		int alpha = Math.max(0, Math.min(255, Math.round((argb >>> 24) * opacity)));
 		return (argb & 0x00FFFFFF) | alpha << 24;
@@ -1336,6 +1627,65 @@ public final class VerityVisualsScreen extends Screen {
 		Layout layout = getLayout(animationProgress());
 		float mouseX = layout.toPanelX(event.x());
 		float mouseY = layout.toPanelY(event.y());
+		if (activeColorId != null) {
+			int x = (PANEL_WIDTH - 360) / 2;
+			int y = (PANEL_HEIGHT - 260) / 2;
+			for (int index = 0; index < VisualSettings.ColorPreset.values().length; index++) {
+				VisualSettings.ColorPreset preset = VisualSettings.ColorPreset.values()[index];
+				int presetButtonX = x + 30 + index * 74;
+				if (inside(mouseX, mouseY, presetButtonX - 3, y + 51, 70, 48)) {
+					activeRgbPreset = preset.id();
+					rgbRed = (preset.color() >>> 16) & 255;
+					rgbGreen = (preset.color() >>> 8) & 255;
+					rgbBlue = preset.color() & 255;
+					if (redInput != null)
+						redInput.setValue(Objects.requireNonNull(Integer.toString(rgbRed)));
+					if (greenInput != null)
+						greenInput.setValue(Objects.requireNonNull(Integer.toString(rgbGreen)));
+					if (blueInput != null)
+						blueInput.setValue(Objects.requireNonNull(Integer.toString(rgbBlue)));
+					return true;
+				}
+			}
+			if (inside(mouseX, mouseY, x + 30, y + 128, 64, 24)) {
+				activeRgbField = "rgb.red";
+				activeRgbPreset = null;
+				setRgbInputFocus();
+				if (redInput != null) {
+					redInput.setFocused(true);
+				}
+				return true;
+			}
+			if (inside(mouseX, mouseY, x + 112, y + 128, 64, 24)) {
+				activeRgbField = "rgb.green";
+				activeRgbPreset = null;
+				setRgbInputFocus();
+				if (greenInput != null) {
+					greenInput.setFocused(true);
+				}
+				return true;
+			}
+			if (inside(mouseX, mouseY, x + 194, y + 128, 64, 24)) {
+				activeRgbField = "rgb.blue";
+				activeRgbPreset = null;
+				setRgbInputFocus();
+				if (blueInput != null) {
+					blueInput.setFocused(true);
+				}
+				return true;
+			}
+			if (inside(mouseX, mouseY, x + 30, y + 204, 144, 28)) {
+				applyRgbEditor();
+				return true;
+			}
+			if (inside(mouseX, mouseY, x + 186, y + 204, 144, 28)) {
+				activeColorId = null;
+				activeRgbField = null;
+				activeRgbPreset = null;
+				return true;
+			}
+			return true;
+		}
 		if (resetConfirmation) {
 			return handleClick(mouseX, mouseY);
 		}
@@ -1343,16 +1693,28 @@ public final class VerityVisualsScreen extends Screen {
 			return true;
 		}
 		float contentMouseX = mouseX - tabTransitionOffset();
+		if (selectedTab == Tab.HUD && VisualSettings.catPhotoEnabled
+				&& CAT_PHOTO_IMAGE.contains(contentMouseX, mouseY)) {
+			Minecraft.getInstance().setScreen(new AutoSwapFix(this));
+			return true;
+		}
 		String textField = textFieldAt(contentMouseX, mouseY);
 		if (textField != null) {
 			setActiveTextField(textField);
 			if ("autoswap.item".equals(textField)) {
-				autoSwapValidationError = null;
+				autoSwapFeedback = null;
 			}
 			EditBox input = textInput(textField);
 			if (input != null) {
-				input.mouseClicked(new MouseButtonEvent(contentMouseX, mouseY, event.buttonInfo()),
-						doubleClick);
+				double inputMouseX = Math.max(input.getX(),
+						Math.min(contentMouseX, input.getX() + input.getWidth()));
+				double inputMouseY = Math.max(input.getY(),
+						Math.min(mouseY, input.getY() + input.getHeight()));
+				@NonNull
+				MouseButtonEvent panelEvent = Objects.requireNonNull(
+						new MouseButtonEvent(inputMouseX, inputMouseY,
+								Objects.requireNonNull(event.buttonInfo())));
+				input.mouseClicked(Objects.requireNonNull(panelEvent), doubleClick);
 			}
 			return true;
 		}
@@ -1376,6 +1738,16 @@ public final class VerityVisualsScreen extends Screen {
 
 	@Override
 	public boolean mouseDragged(@NonNull MouseButtonEvent event, double deltaX, double deltaY) {
+		if (activeColorId != null) {
+			EditBox input = rgbInput(activeRgbField);
+			if (input != null) {
+				Layout layout = getLayout(animationProgress());
+				MouseButtonEvent panelEvent = new MouseButtonEvent(
+						layout.toPanelX(event.x()), layout.toPanelY(event.y()), event.buttonInfo());
+				return input.mouseDragged(panelEvent,
+						deltaX / layout.scale, deltaY / layout.scale);
+			}
+		}
 		if (draggingSlider == null) {
 			EditBox input = activeTextInput();
 			if (input != null) {
@@ -1409,6 +1781,16 @@ public final class VerityVisualsScreen extends Screen {
 			notify("verityvisuals.notification.saved");
 			return true;
 		}
+		if (activeColorId != null) {
+			EditBox input = rgbInput(activeRgbField);
+			if (input != null) {
+				Layout layout = getLayout(animationProgress());
+				MouseButtonEvent panelEvent = new MouseButtonEvent(
+						layout.toPanelX(event.x()), layout.toPanelY(event.y()), event.buttonInfo());
+				input.mouseReleased(panelEvent);
+				return true;
+			}
+		}
 		EditBox input = activeTextInput();
 		if (input != null) {
 			Layout layout = getLayout(animationProgress());
@@ -1423,6 +1805,19 @@ public final class VerityVisualsScreen extends Screen {
 
 	@Override
 	public boolean keyPressed(@NonNull KeyEvent event) {
+		if (activeColorId != null) {
+			if (event.key() == GLFW.GLFW_KEY_ESCAPE) {
+				activeColorId = null;
+				activeRgbField = null;
+				activeRgbPreset = null;
+				return true;
+			}
+			EditBox input = rgbInput(activeRgbField);
+			if (input != null) {
+				return input.keyPressed(event);
+			}
+			return true;
+		}
 		if (capturingAutoSwapKey) {
 			if (event.key() == GLFW.GLFW_KEY_ESCAPE) {
 				capturingAutoSwapKey = false;
@@ -1462,6 +1857,13 @@ public final class VerityVisualsScreen extends Screen {
 
 	@Override
 	public boolean charTyped(@NonNull CharacterEvent event) {
+		if (activeColorId != null) {
+			EditBox input = rgbInput(activeRgbField);
+			if (input != null) {
+				return input.charTyped(event);
+			}
+			return true;
+		}
 		EditBox input = activeTextInput();
 		if (input != null) {
 			return input.charTyped(event);
@@ -1505,6 +1907,9 @@ public final class VerityVisualsScreen extends Screen {
 		private boolean contains(float mouseX, float mouseY) {
 			return inside(mouseX, mouseY, x, y, width, 18);
 		}
+	}
+
+	private record AutoSwapFeedback(@NonNull Component message, int color) {
 	}
 
 	private enum Tab {

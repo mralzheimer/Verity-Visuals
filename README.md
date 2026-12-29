@@ -1,10 +1,7 @@
 # Verity Visuals
 
 Verity Visuals is a client-side visual customization mod for **Minecraft 1.21.11**
-using **Fabric**. It is currently distributed as **Pre-release 3**:
-`1.0.0-pre.3`.
-
-> Pre-release status: features may still need manual gameplay testing.
+using **Fabric**. The first stable release is **1.0.0**.
 
 ## Features
 
@@ -24,11 +21,16 @@ using **Fabric**. It is currently distributed as **Pre-release 3**:
 - Configurable hit and mob-death visual effects.
 - Waypoints with optional through-walls markers.
 - Auto Swap for selecting an exact item ID from the hotbar.
+- Local configuration manager for creating, saving, loading, editing, and deleting profiles.
+- Professional configuration editor with categories, search, numeric controls, colors,
+  toggles, choices, text values, and key bindings. Changes can be saved to a profile or
+  applied to the game separately.
 - Independent cursor glow and menu accent color settings.
 - Menu scale, transparency, animation, and glow controls.
 - English, Russian, Belarusian, Ukrainian, and Spanish localizations.
 
-Settings are saved locally in `config/verityvisuals.json`.
+Settings are saved locally in `config/verityvisuals.json`. Configuration profiles are
+stored in `config/verityvisuals/configs`.
 
 ## Requirements
 
@@ -43,7 +45,7 @@ No shader packs or third-party audio assets are required.
 
 1. Install Fabric Loader for Minecraft 1.21.11.
 2. Add Fabric API to the Minecraft mods directory.
-3. Build or obtain `verityvisuals-1.0.0-pre.3.jar`.
+3. Build or obtain `verityvisuals-1.0.0.jar`.
 4. Place the jar in the Minecraft mods directory.
 5. Launch Minecraft 1.21.11 with the Fabric profile.
 

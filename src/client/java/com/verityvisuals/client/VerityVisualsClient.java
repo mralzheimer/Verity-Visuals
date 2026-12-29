@@ -1,5 +1,6 @@
 package com.verityvisuals.client;
 
+import com.mojang.blaze3d.platform.InputConstants;
 import com.verityvisuals.client.config.VisualSettings;
 import com.verityvisuals.client.config.AutoSwapController;
 import com.verityvisuals.client.gui.VerityVisualsScreen;
@@ -20,6 +21,8 @@ import org.jspecify.annotations.NonNull;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.lwjgl.glfw.GLFW;
+
+import java.util.Objects;
 
 public class VerityVisualsClient implements ClientModInitializer {
 	public static final String MOD_ID = "verityvisuals";
@@ -49,17 +52,43 @@ public class VerityVisualsClient implements ClientModInitializer {
 		);
 		openMenuKey = KeyBindingHelper.registerKeyBinding(new KeyMapping(
 				"key.verityvisuals.open_menu",
-				GLFW.GLFW_KEY_RIGHT_SHIFT,
+			GLFW.GLFW_KEY_RIGHT_SHIFT,
 				keyCategory
 		));
 		ClientTickEvents.END_CLIENT_TICK.register(client -> {
-			while (openMenuKey.consumeClick()) {
-				if (client.screen instanceof VerityVisualsScreen screen) {
-					screen.requestClose();
-				} else {
-					client.setScreen(new VerityVisualsScreen());
-				}
+		while (openMenuKey.consumeClick()) {
+			if (client.screen instanceof VerityVisualsScreen screen) {
+				screen.requestClose();
+			} else {
+				client.setScreen(new VerityVisualsScreen());
+			}
 			}
 		});
+	}
+
+	public static net.minecraft.network.chat.Component openMenuKeyName() {
+		if (openMenuKey == null) {
+			return net.minecraft.network.chat.Component.empty();
+		}
+		return openMenuKey.getTranslatedKeyMessage();
+	}
+
+	public static String openMenuKeyId() {
+		if (openMenuKey == null) {
+			throw new IllegalStateException("The Verity Visuals menu key is not registered");
+		}
+		return openMenuKey.saveString();
+	}
+
+	public static boolean isValidOpenMenuKeyId(String keyId) {
+		return openMenuKey != null && keyId != null
+				&& InputConstants.getKey(keyId).getName().equals(keyId);
+	}
+
+	public static void setOpenMenuKeyId(String keyId) {
+		if (!isValidOpenMenuKeyId(keyId)) {
+			throw new IllegalArgumentException("Invalid Verity Visuals menu key");
+		}
+		openMenuKey.setKey(InputConstants.getKey(Objects.requireNonNull(keyId)));
 	}
 }

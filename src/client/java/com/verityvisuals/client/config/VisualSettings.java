@@ -2,6 +2,10 @@ package com.verityvisuals.client.config;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonPrimitive;
 import com.verityvisuals.client.VerityVisualsClient;
 import net.fabricmc.loader.api.FabricLoader;
 
@@ -16,6 +20,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import org.jspecify.annotations.NonNull;
+import org.jspecify.annotations.Nullable;
 import org.lwjgl.glfw.GLFW;
 
 public final class VisualSettings {
@@ -61,6 +66,9 @@ public final class VisualSettings {
 	public static float hudGlobalScale = 0.50F;
 	public static float menuScale = 0.50F;
 	public static int menuAccentColor = 0xFFFFC900;
+	public static String menuAccentColorMode = "PRESET";
+	public static String menuAccentPreset = "GOLD";
+	public static int menuAccentCustomColor = 0xFFFFC900;
 	public static float menuTransparency = 0.94F;
 	public static float animationIntensity = 1.0F;
 	public static String selectedMenuTab = "HUD";
@@ -72,6 +80,7 @@ public final class VisualSettings {
 	public static @NonNull String autoSwapItemId = "";
 	public static int autoSwapKeyCode = GLFW.GLFW_KEY_G;
 	public static String autoSwapCondition = "ALWAYS";
+	public static boolean catPhotoEnabled;
 
 	private VisualSettings() {
 	}
@@ -162,6 +171,21 @@ public final class VisualSettings {
 		hudGlobalScale = clamp(saved.hudGlobalScale, 0.40F, 1.00F, 0.50F);
 		menuScale = clamp(saved.menuScale, 0.40F, 0.55F, 0.50F);
 		menuAccentColor = saved.menuAccentColor;
+		menuAccentColorMode = switch (saved.menuAccentColorMode == null ? "" : saved.menuAccentColorMode) {
+			case "CUSTOM" -> "CUSTOM";
+			default -> "PRESET";
+		};
+		menuAccentPreset = switch (saved.menuAccentPreset == null ? "" : saved.menuAccentPreset) {
+			case "CYAN", "PINK", "WHITE" -> saved.menuAccentPreset;
+			default -> "GOLD";
+		};
+		menuAccentCustomColor = saved.menuAccentCustomColor == 0
+				? 0xFFFFC900 : saved.menuAccentCustomColor;
+		if ("CUSTOM".equals(menuAccentColorMode)) {
+			menuAccentColor = menuAccentCustomColor;
+		} else {
+			menuAccentColor = presetById(menuAccentPreset).color();
+		}
 		menuTransparency = clamp(saved.menuTransparency, 0.45F, 1.0F, 0.94F);
 		animationIntensity = clamp(saved.animationIntensity, 0.0F, 1.5F, 1.0F);
 		menuGlowEnabled = saved.menuGlowEnabled;
@@ -197,6 +221,7 @@ public final class VisualSettings {
 			case "LOW_HEALTH", "IN_NETHER", "IN_END" -> saved.autoSwapCondition;
 			default -> "ALWAYS";
 		};
+		catPhotoEnabled = saved.catPhotoEnabled;
 	}
 
 	private static float clamp(float value, float minimum, float maximum, float fallback) {
@@ -248,6 +273,9 @@ public final class VisualSettings {
 		data.hudGlobalScale = hudGlobalScale;
 		data.menuScale = menuScale;
 		data.menuAccentColor = menuAccentColor;
+		data.menuAccentColorMode = menuAccentColorMode;
+		data.menuAccentPreset = menuAccentPreset;
+		data.menuAccentCustomColor = menuAccentCustomColor;
 		data.menuTransparency = menuTransparency;
 		data.animationIntensity = animationIntensity;
 		data.menuGlowEnabled = menuGlowEnabled;
@@ -259,7 +287,113 @@ public final class VisualSettings {
 		data.autoSwapItemId = autoSwapItemId;
 		data.autoSwapKeyCode = autoSwapKeyCode;
 		data.autoSwapCondition = autoSwapCondition;
+		data.catPhotoEnabled = catPhotoEnabled;
 		return data;
+	}
+
+	public static JsonObject exportConfiguration() {
+		JsonObject configuration = GSON.toJsonTree(toData()).getAsJsonObject();
+		configuration.remove("catPhotoEnabled");
+		return configuration;
+	}
+
+	public static boolean isValidConfiguration(JsonObject configuration) {
+		JsonObject currentShape = exportConfiguration();
+		for (String key : currentShape.keySet()) {
+			if (!configuration.has(key)
+					|| !hasMatchingJsonType(currentShape.get(key), configuration.get(key))) {
+				return false;
+			}
+		}
+		if (!configuration.has("hudElements")
+				|| !configuration.get("hudElements").isJsonObject()
+				|| !configuration.has("waypoints")
+				|| !configuration.get("waypoints").isJsonArray()) {
+			return false;
+		}
+		JsonObject savedHudElements = configuration.getAsJsonObject("hudElements");
+		for (HudModule module : HudModule.values()) {
+			if (!savedHudElements.has(module.name())
+					|| !savedHudElements.get(module.name()).isJsonObject()) {
+				return false;
+			}
+			JsonObject element = savedHudElements.getAsJsonObject(module.name());
+			if (!hasPrimitiveType(element, "enabled", PrimitiveType.BOOLEAN)
+					|| !hasPrimitiveType(element, "x", PrimitiveType.NUMBER)
+					|| !hasPrimitiveType(element, "y", PrimitiveType.NUMBER)
+					|| !hasPrimitiveType(element, "scale", PrimitiveType.NUMBER)
+					|| !hasPrimitiveType(element, "color", PrimitiveType.NUMBER)) {
+				return false;
+			}
+		}
+		JsonArray savedWaypoints = configuration.getAsJsonArray("waypoints");
+		for (int index = 0; index < savedWaypoints.size(); index++) {
+			if (!savedWaypoints.get(index).isJsonObject()) {
+				return false;
+			}
+			JsonObject waypoint = savedWaypoints.get(index).getAsJsonObject();
+			if (!hasPrimitiveType(waypoint, "id", PrimitiveType.STRING)
+					|| !hasPrimitiveType(waypoint, "name", PrimitiveType.STRING)
+					|| !hasPrimitiveType(waypoint, "x", PrimitiveType.NUMBER)
+					|| !hasPrimitiveType(waypoint, "y", PrimitiveType.NUMBER)
+					|| !hasPrimitiveType(waypoint, "z", PrimitiveType.NUMBER)
+					|| !hasPrimitiveType(waypoint, "dimension", PrimitiveType.STRING)
+					|| !hasPrimitiveType(waypoint, "color", PrimitiveType.NUMBER)
+					|| !hasPrimitiveType(waypoint, "enabled", PrimitiveType.BOOLEAN)) {
+				return false;
+			}
+		}
+
+		return true;
+	}
+
+	public static boolean applyConfiguration(JsonObject configuration) {
+		if (!isValidConfiguration(configuration)) {
+			return false;
+		}
+		SettingsData saved = GSON.fromJson(configuration, SettingsData.class);
+		if (saved == null || saved.hudElements == null || saved.waypoints == null) {
+			return false;
+		}
+		saved.catPhotoEnabled = false;
+		copyFrom(saved);
+		return true;
+	}
+
+	private static boolean hasMatchingJsonType(JsonElement expected, JsonElement actual) {
+		if (expected == null || actual == null || expected.isJsonNull() || actual.isJsonNull()) {
+			return expected != null && actual != null && expected.isJsonNull() && actual.isJsonNull();
+		}
+		if (expected.isJsonPrimitive()) {
+			if (!actual.isJsonPrimitive()) {
+				return false;
+			}
+			JsonPrimitive expectedPrimitive = expected.getAsJsonPrimitive();
+			JsonPrimitive actualPrimitive = actual.getAsJsonPrimitive();
+			return expectedPrimitive.isBoolean() && actualPrimitive.isBoolean()
+					|| expectedPrimitive.isNumber() && actualPrimitive.isNumber()
+					|| expectedPrimitive.isString() && actualPrimitive.isString();
+		}
+		return expected.isJsonArray() && actual.isJsonArray()
+				|| expected.isJsonObject() && actual.isJsonObject();
+	}
+
+	private static boolean hasPrimitiveType(JsonObject object, String key, PrimitiveType type) {
+		if (!object.has(key) || !object.get(key).isJsonPrimitive()) {
+			return false;
+		}
+		JsonPrimitive primitive = object.getAsJsonPrimitive(key);
+		return switch (type) {
+			case BOOLEAN -> primitive.isBoolean();
+			case NUMBER -> primitive.isNumber();
+			case STRING -> primitive.isString();
+		};
+	}
+
+	private enum PrimitiveType {
+		BOOLEAN,
+		NUMBER,
+		STRING
 	}
 
 	private static Map<HudModule, HudElementConfig> createHudElements() {
@@ -284,6 +418,41 @@ public final class VisualSettings {
 		HudElementConfig config = hudElement(module);
 		float scale = globalHudScaleEnabled ? hudGlobalScale : config.scale;
 		return clamp(scale, 0.40F, 1.00F, 0.50F);
+	}
+
+	public enum ColorPreset {
+		GOLD("GOLD", 0xFFFFC900),
+		CYAN("CYAN", 0xFF55D6FF),
+		PINK("PINK", 0xFFFF66CC),
+		WHITE("WHITE", 0xFFFFFFFF);
+
+		private final String id;
+		private final int color;
+
+		ColorPreset(String id, int color) {
+			this.id = id;
+			this.color = color;
+		}
+
+		public String id() {
+			return id;
+		}
+
+		public int color() {
+			return color;
+		}
+	}
+
+	public static ColorPreset presetById(@Nullable String id) {
+		if (id == null) {
+			return ColorPreset.GOLD;
+		}
+		for (ColorPreset preset : ColorPreset.values()) {
+			if (preset.id().equals(id)) {
+				return preset;
+			}
+		}
+		return ColorPreset.GOLD;
 	}
 
 	public static void resetToDefaults() {
@@ -327,6 +496,9 @@ public final class VisualSettings {
 		hudGlobalScale = 0.50F;
 		menuScale = 0.50F;
 		menuAccentColor = 0xFFFFC900;
+		menuAccentColorMode = "PRESET";
+		menuAccentPreset = "GOLD";
+		menuAccentCustomColor = 0xFFFFC900;
 		menuTransparency = 0.94F;
 		animationIntensity = 1.0F;
 		menuGlowEnabled = true;
@@ -338,6 +510,7 @@ public final class VisualSettings {
 		autoSwapItemId = "";
 		autoSwapKeyCode = GLFW.GLFW_KEY_G;
 		autoSwapCondition = "ALWAYS";
+		catPhotoEnabled = false;
 	}
 
 	private static final class SettingsData {
@@ -380,6 +553,9 @@ public final class VisualSettings {
 		private float hudGlobalScale = 0.50F;
 		private float menuScale = 0.50F;
 		private int menuAccentColor = 0xFFFFC900;
+		private String menuAccentColorMode = "PRESET";
+		private String menuAccentPreset = "GOLD";
+		private int menuAccentCustomColor = 0xFFFFC900;
 		private float menuTransparency = 0.94F;
 		private float animationIntensity = 1.0F;
 		private boolean menuGlowEnabled = true;
@@ -391,5 +567,6 @@ public final class VisualSettings {
 		private String autoSwapItemId = "";
 		private int autoSwapKeyCode = GLFW.GLFW_KEY_G;
 		private String autoSwapCondition = "ALWAYS";
+		private boolean catPhotoEnabled;
 	}
 }

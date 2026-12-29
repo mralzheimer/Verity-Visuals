@@ -32,6 +32,10 @@ bin/
 
 run/
 
+# local-only image resources
+/src/main/resources/assets/verityvisuals/textures/gui/cat_photo.png
+/src/main/resources/assets/verityvisuals/textures/gui/cat_photo.jpg
+
 # java
 
 hs_err_*.log

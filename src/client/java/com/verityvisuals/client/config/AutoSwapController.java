@@ -41,7 +41,7 @@ public final class AutoSwapController {
 	public static Component activationKeyName() {
 		return activationKey == null
 				? Component.empty()
-				: activationKey.getTranslatedKeyMessage();
+				: KeyNameFormatter.formatKeyCode(VisualSettings.autoSwapKeyCode);
 	}
 
 	public static boolean hasHotbarKeyConflict() {
